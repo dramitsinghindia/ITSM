@@ -79,7 +79,11 @@ async function request<T>(
     throw new ApiError(res.status, body?.message ?? `Request failed (${res.status})`);
   }
 
-  return (res.status === 204 ? undefined : await res.json()) as T;
+  if (res.status === 204) return undefined as T;
+
+  const json = await res.json();
+  // Unwrap ResponseInterceptor wrapper: { success, timestamp, correlationId, path, method, data: <payload> }
+  return (json?.data ?? json) as T;
 }
 
 async function refreshAccessToken(): Promise<AuthTokens> {
