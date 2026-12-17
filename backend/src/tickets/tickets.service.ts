@@ -92,8 +92,8 @@ export class TicketsService {
     const baseQuery = `
       SELECT
         t.*,
-        u.name as requester_name,
-        a.name as assignee_name,
+        u.display_name as requester_name,
+        a.display_name as assignee_name,
         ag.name as assignment_group_name,
         c.name as category_name
       FROM ticket t

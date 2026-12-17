@@ -16,7 +16,7 @@ import { Permissions } from '../auth/decorators/permissions.decorator';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
 
 @ApiTags('Notifications')
-@Controller('api/notifications')
+@Controller('notifications')
 @UseGuards(JwtAuthGuard, PermissionsGuard)
 @ApiBearerAuth()
 export class NotificationController {

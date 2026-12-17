@@ -3,7 +3,7 @@ import { TriageService, TriageSettings, DEFAULT_TRIAGE } from './triage.service'
 import { DeflectionService } from './deflection.service';
 import { IncidentClusterService } from './triage.service';
 
-@Controller('api/ai')
+@Controller('ai')
 export class AiController {
   constructor(
     private readonly triageService: TriageService,

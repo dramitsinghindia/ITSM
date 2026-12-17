@@ -1,7 +1,7 @@
 import { Controller, Get, Post, Param, Body, Query } from '@nestjs/common';
 import { SlaService } from './sla.service';
 
-@Controller('api/sla')
+@Controller('sla')
 export class SlaController {
   constructor(private readonly slaService: SlaService) {}
 

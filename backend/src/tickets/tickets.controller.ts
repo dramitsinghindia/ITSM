@@ -2,7 +2,7 @@ import { Controller, Get, Post, Param, Body, Query, Res, Req, UseGuards } from '
 import { Response, Request } from 'express';
 import { TicketsService, TicketStatus } from './tickets.service';
 
-@Controller('api')
+@Controller()
 export class TicketsController {
   constructor(private readonly ticketsService: TicketsService) {}
 

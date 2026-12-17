@@ -138,6 +138,7 @@ CREATE TABLE ticket (
   priority      smallint NOT NULL DEFAULT 5 CHECK (priority BETWEEN 1 AND 5),
   requester_id  uuid NOT NULL,
   assignment_group_id uuid,
+  category_id   uuid,
   assignee_id   uuid,
   parent_id     uuid,                          -- child incident -> major incident, task -> request
   is_major      boolean NOT NULL DEFAULT false,
@@ -154,11 +155,13 @@ CREATE TABLE ticket (
   FOREIGN KEY (tenant_id, requester_id)        REFERENCES app_user (tenant_id, id),
   FOREIGN KEY (tenant_id, assignee_id)         REFERENCES app_user (tenant_id, id),
   FOREIGN KEY (tenant_id, assignment_group_id) REFERENCES assignment_group (tenant_id, id),
+  FOREIGN KEY (tenant_id, category_id)         REFERENCES catalog_category (tenant_id, id),
   FOREIGN KEY (tenant_id, parent_id)           REFERENCES ticket (tenant_id, id)
 );
 
 CREATE INDEX ticket_queue_idx   ON ticket (tenant_id, type, status, priority, created_at DESC);
 CREATE INDEX ticket_group_idx   ON ticket (tenant_id, assignment_group_id, status) WHERE closed_at IS NULL;
+CREATE INDEX ticket_category_idx ON ticket (tenant_id, category_id);
 CREATE INDEX ticket_assignee_idx ON ticket (tenant_id, assignee_id) WHERE closed_at IS NULL;
 CREATE INDEX ticket_parent_idx  ON ticket (tenant_id, parent_id) WHERE parent_id IS NOT NULL;
 CREATE INDEX ticket_title_trgm  ON ticket USING gin (title gin_trgm_ops);
