@@ -47,8 +47,8 @@ export class AuthService {
       `SELECT u.*, array_agg(gm.group_id) FILTER (WHERE gm.group_id IS NOT NULL) as groups
        FROM app_user u
        LEFT JOIN group_member gm ON gm.user_id = u.id
-       WHERE u.email = $1 AND u.is_active = true
-       GROUP BY u.id`,
+       WHERE u.email = $1 AND u.active = true
+       GROUP BY u.id, u.tenant_id`,
       [email.toLowerCase()]
     );
 
@@ -78,8 +78,8 @@ export class AuthService {
       `SELECT u.*, array_agg(gm.group_id) FILTER (WHERE gm.group_id IS NOT NULL) as groups
        FROM app_user u
        LEFT JOIN group_member gm ON gm.user_id = u.id
-       WHERE u.email = $1 AND u.is_active = true
-       GROUP BY u.id`,
+       WHERE u.email = $1 AND u.active = true
+       GROUP BY u.id, u.tenant_id`,
       [email.toLowerCase()]
     );
 
@@ -102,7 +102,7 @@ export class AuthService {
       await client.query('BEGIN');
       
       const userResult = await client.query(
-        `INSERT INTO app_user (tenant_id, email, name, password_hash, roles, is_active, settings)
+        `INSERT INTO app_user (tenant_id, email, display_name, password_hash, roles, active, settings)
          VALUES ($1, $2, $3, $4, $5, true, '{}')
          RETURNING *`,
         [
@@ -224,8 +224,8 @@ export class AuthService {
       `SELECT u.*, array_agg(gm.group_id) FILTER (WHERE gm.group_id IS NOT NULL) as groups
        FROM app_user u
        LEFT JOIN group_member gm ON gm.user_id = u.id
-       WHERE u.id = $1 AND u.is_active = true
-       GROUP BY u.id`,
+       WHERE u.id = $1 AND u.active = true
+       GROUP BY u.id, u.tenant_id`,
       [userId]
     );
     return result.rows[0] ? this.mapUser(result.rows[0]) : null;
@@ -236,7 +236,7 @@ export class AuthService {
       id: row.id,
       tenantId: row.tenant_id,
       email: row.email,
-      name: row.name,
+      name: row.name ?? row.display_name,
       roles: row.roles || [],
       groups: row.groups || [],
       avatarUrl: row.avatar_url,
