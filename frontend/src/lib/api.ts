@@ -126,11 +126,34 @@ export const authApi = {
 
 // ========== Tickets ==========
 
+function mapTicket(raw: any): Ticket {
+  return {
+    id: raw.id,
+    number: raw.number,
+    title: raw.title,
+    description: raw.description,
+    status: raw.status,
+    priority: raw.priority,
+    category: raw.category_name ?? raw.category ?? null,
+    isMajor: raw.is_major ?? false,
+    childCount: raw.child_count ?? 0,
+    requester: { id: raw.requester_id, name: raw.requester_name },
+    assignee: raw.assignee_id ? { id: raw.assignee_id, name: raw.assignee_name } : null,
+    assignmentGroup: raw.assignment_group_id ? { id: raw.assignment_group_id, name: raw.assignment_group_name } : null,
+    sla: raw.sla ?? null,
+    aiTriage: raw.ai_triage ?? null,
+    version: raw.version,
+    createdAt: raw.created_at,
+    updatedAt: raw.updated_at,
+  };
+}
+
 export const ticketsApi = {
   listQueue: (queue: string) =>
-    request<Ticket[]>(`/tickets?queue=${encodeURIComponent(queue)}&open=true`),
+    request<any[]>(`/tickets?queue=${encodeURIComponent(queue)}&open=true`).then((rows) => rows.map(mapTicket)),
 
-  get: (ticketId: string) => request<Ticket>(`/tickets/${ticketId}`),
+  get: (ticketId: string) =>
+    request<any>(`/tickets/${ticketId}`).then(mapTicket),
 
   activity: (ticketId: string) => request<Activity[]>(`/tickets/${ticketId}/activity`),
 

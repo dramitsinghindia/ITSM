@@ -158,13 +158,22 @@ export class TicketsService {
     const tenantId = this.extractTenantId(ticketId);
     return this.db.withTenant(tenantId, async (tx: PoolClient) => {
       const result = await tx.query(
-        `SELECT id, kind, author, body, at FROM ticket_comment WHERE ticket_id = $1 ORDER BY at DESC`,
+        `SELECT
+           tc.id,
+           tc.is_internal,
+           tc.body,
+           tc.created_at as at,
+           u.display_name as author
+         FROM ticket_comment tc
+         LEFT JOIN app_user u ON u.id = tc.author_id
+         WHERE tc.ticket_id = $1 AND tc.tenant_id = current_setting('app.tenant_id')::uuid
+         ORDER BY tc.created_at DESC`,
         [ticketId]
       );
       return result.rows.map((r: any) => ({
         id: r.id,
-        kind: r.kind,
-        author: r.author,
+        kind: r.is_internal ? 'work_note' : 'comment',
+        author: r.author || 'System',
         body: r.body,
         at: r.at.toISOString(),
       }));
