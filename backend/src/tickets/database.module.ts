@@ -20,13 +20,13 @@ import { Pool } from 'pg';
     {
       provide: 'DATABASE',
       useFactory: (pool: Pool) => ({
-        withTenant: async <T>(tenantId: string, fn: (tx: any) => Promise<T>) => {
+        withTenant: async <T>(tenantId: string, fn: (tx: any) => Promise<T>, actorId?: string, roles?: string) => {
           const client = await pool.connect();
           try {
             await client.query('BEGIN');
             await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
-            await client.query("SELECT set_config('app.actor_id', $1, true)", ['00000000-0000-0000-0000-000000000001']);
-            await client.query("SELECT set_config('app.roles', $1, true)", ['tenant_admin']);
+            await client.query("SELECT set_config('app.actor_id', $1, true)", [actorId || '00000000-0000-0000-0000-000000000001']);
+            await client.query("SELECT set_config('app.roles', $1, true)", [roles || 'tenant_admin']);
             const result = await fn(client);
             await client.query('COMMIT');
             return result;

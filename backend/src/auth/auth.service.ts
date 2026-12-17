@@ -2,8 +2,9 @@ import { Injectable, UnauthorizedException, Inject } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcrypt';
+import * as crypto from 'crypto';
 import { LoggerService } from '../common/logging/logger.service';
-import { Pool } from 'pg';
+import { Pool, PoolClient } from 'pg';
 
 export interface User {
   id: string;
@@ -36,6 +37,7 @@ export class AuthService {
 
   constructor(
     @Inject('PG_POOL') private readonly pool: Pool,
+    @Inject('DATABASE') private readonly db: any,
     private readonly jwtService: JwtService,
     private readonly config: ConfigService,
   ) {
@@ -43,29 +45,32 @@ export class AuthService {
   }
 
   async validateUser(email: string, password: string): Promise<User | null> {
-    const result = await this.pool.query(
-      `SELECT u.*, array_agg(gm.group_id) FILTER (WHERE gm.group_id IS NOT NULL) as groups
-       FROM app_user u
-       LEFT JOIN group_member gm ON gm.user_id = u.id
-       WHERE u.email = $1 AND u.active = true
-       GROUP BY u.id, u.tenant_id`,
-      [email.toLowerCase()]
-    );
+    const tenantId = '00000000-0000-0000-0000-000000000001';
+    return this.db.withTenant(tenantId, async (tx: PoolClient) => {
+      const result = await tx.query(
+        `SELECT u.*, array_agg(gm.group_id) FILTER (WHERE gm.group_id IS NOT NULL) as groups
+         FROM app_user u
+         LEFT JOIN group_member gm ON gm.user_id = u.id AND gm.tenant_id = current_setting('app.tenant_id')::uuid
+         WHERE u.email = $1 AND u.active = true
+         GROUP BY u.id, u.tenant_id`,
+        [email.toLowerCase()]
+      );
 
-    if (result.rows.length === 0) {
-      this.logger.warn('Login attempt for non-existent user', { email });
-      return null;
-    }
+      if (result.rows.length === 0) {
+        this.logger.warn('Login attempt for non-existent user', { email });
+        return null;
+      }
 
-    const user = result.rows[0];
-    const isValid = await bcrypt.compare(password, user.password_hash);
-    
-    if (!isValid) {
-      this.logger.warn('Invalid password attempt', { userId: user.id });
-      return null;
-    }
+      const user = result.rows[0];
+      const isValid = await bcrypt.compare(password, user.password_hash);
+      
+      if (!isValid) {
+        this.logger.warn('Invalid password attempt', { userId: user.id });
+        return null;
+      }
 
-    return this.mapUser(user);
+      return this.mapUser(user);
+    });
   }
 
   async validateOidcUser(claims: any): Promise<User> {
@@ -74,34 +79,33 @@ export class AuthService {
       throw new UnauthorizedException('Email claim missing from OIDC token');
     }
 
-    let result = await this.pool.query(
-      `SELECT u.*, array_agg(gm.group_id) FILTER (WHERE gm.group_id IS NOT NULL) as groups
-       FROM app_user u
-       LEFT JOIN group_member gm ON gm.user_id = u.id
-       WHERE u.email = $1 AND u.active = true
-       GROUP BY u.id, u.tenant_id`,
-      [email.toLowerCase()]
-    );
+    const tenantId = '00000000-0000-0000-0000-000000000001';
+    return this.db.withTenant(tenantId, async (tx: PoolClient) => {
+      let result = await tx.query(
+        `SELECT u.*, array_agg(gm.group_id) FILTER (WHERE gm.group_id IS NOT NULL) as groups
+         FROM app_user u
+         LEFT JOIN group_member gm ON gm.user_id = u.id AND gm.tenant_id = current_setting('app.tenant_id')::uuid
+         WHERE u.email = $1 AND u.active = true
+         GROUP BY u.id, u.tenant_id`,
+        [email.toLowerCase()]
+      );
 
-    if (result.rows.length === 0) {
-      // Auto-provision user (configurable)
-      if (this.config.get('AUTH_AUTO_PROVISION') === 'true') {
-        return this.provisionUser(claims);
+      if (result.rows.length === 0) {
+        // Auto-provision user (configurable)
+        if (this.config.get('AUTH_AUTO_PROVISION') === 'true') {
+          return this.provisionUser(claims);
+        }
+        throw new UnauthorizedException('User not found in tenant');
       }
-      throw new UnauthorizedException('User not found in tenant');
-    }
 
-    return this.mapUser(result.rows[0]);
+      return this.mapUser(result.rows[0]);
+    });
   }
 
   private async provisionUser(claims: any): Promise<User> {
     const tenantId = this.config.get('DEFAULT_TENANT_ID') || '00000000-0000-0000-0000-000000000001';
-    const client = await this.pool.connect();
-    
-    try {
-      await client.query('BEGIN');
-      
-      const userResult = await client.query(
+    return this.db.withTenant(tenantId, async (tx: PoolClient) => {
+      const userResult = await tx.query(
         `INSERT INTO app_user (tenant_id, email, display_name, password_hash, roles, active, settings)
          VALUES ($1, $2, $3, $4, $5, true, '{}')
          RETURNING *`,
@@ -115,16 +119,9 @@ export class AuthService {
       );
 
       const user = userResult.rows[0];
-      await client.query('COMMIT');
-      
       this.logger.log('Auto-provisioned OIDC user', { userId: user.id, email: user.email });
       return this.mapUser(user);
-    } catch (e) {
-      await client.query('ROLLBACK');
-      throw e;
-    } finally {
-      client.release();
-    }
+    });
   }
 
   async generateTokens(user: User): Promise<AuthTokens> {
@@ -220,15 +217,18 @@ export class AuthService {
   }
 
   async getUserById(userId: string): Promise<User | null> {
-    const result = await this.pool.query(
-      `SELECT u.*, array_agg(gm.group_id) FILTER (WHERE gm.group_id IS NOT NULL) as groups
-       FROM app_user u
-       LEFT JOIN group_member gm ON gm.user_id = u.id
-       WHERE u.id = $1 AND u.active = true
-       GROUP BY u.id, u.tenant_id`,
-      [userId]
-    );
-    return result.rows[0] ? this.mapUser(result.rows[0]) : null;
+    const tenantId = '00000000-0000-0000-0000-000000000001';
+    return this.db.withTenant(tenantId, async (tx: PoolClient) => {
+      const result = await tx.query(
+        `SELECT u.*, array_agg(gm.group_id) FILTER (WHERE gm.group_id IS NOT NULL) as groups
+         FROM app_user u
+         LEFT JOIN group_member gm ON gm.user_id = u.id AND gm.tenant_id = current_setting('app.tenant_id')::uuid
+         WHERE u.id = $1 AND u.active = true
+         GROUP BY u.id, u.tenant_id`,
+        [userId]
+      );
+      return result.rows[0] ? this.mapUser(result.rows[0]) : null;
+    }, userId); // Pass userId as actorId for RLS context
   }
 
   private mapUser(row: any): User {

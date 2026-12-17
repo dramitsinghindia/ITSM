@@ -76,19 +76,20 @@ export interface QueueOptions {
 export class TicketsService {
   constructor(@Inject('DATABASE') private readonly db: any) {}
 
-  async listQueue(queue: string, userId: string = '00000000-0000-0000-0000-000000000001'): Promise<TicketWithDetails[]> {
+  async listQueue(queue: string, userId: string = '00000000-0000-0000-0000-000000000001', openOnly: boolean = true): Promise<TicketWithDetails[]> {
     const tenantId = this.extractTenantId(userId);
     return this.db.withTenant(tenantId, async (tx: PoolClient) => {
-      const result = await this.buildQueueQuery(tx, queue, userId);
+      const result = await this.buildQueueQuery(tx, queue, userId, openOnly);
       return result.rows.map(this.mapTicket);
-    });
+    }, userId);
   }
 
   private extractTenantId(userId: string): string {
     return '00000000-0000-0000-0000-000000000001';
   }
 
-  private async buildQueueQuery(tx: PoolClient, queue: string, userId: string) {
+  private async buildQueueQuery(tx: PoolClient, queue: string, userId: string, openOnly: boolean = true) {
+    const openStatuses = "('new', 'assigned', 'in_progress', 'pending_customer', 'pending_vendor')";
     const baseQuery = `
       SELECT
         t.*,
@@ -105,25 +106,37 @@ export class TicketsService {
     `;
 
     let whereClause = '';
+    let params: any[] = [];
     switch (queue) {
       case 'mine':
-        whereClause = ' AND t.assignee_id = $1';
-        return tx.query(baseQuery + whereClause, [userId]);
+        whereClause = ' AND t.assignee_id = $1::uuid';
+        params = [userId];
+        break;
       case 'unassigned':
         whereClause = ' AND t.assignee_id IS NULL AND t.status IN (\'new\', \'assigned\')';
-        return tx.query(baseQuery + whereClause);
+        break;
       case 'major':
         whereClause = ' AND t.is_major = true';
-        return tx.query(baseQuery + whereClause);
+        break;
+      case 'all':
+        whereClause = '';
+        break;
       case 'my-groups':
       default:
         whereClause = ` AND (
-          t.assignee_id = $1
-          OR t.assignment_group_id IN (SELECT group_id FROM group_member WHERE user_id = $1)
+          t.assignee_id = $1::uuid
+          OR t.assignment_group_id IN (SELECT group_id FROM group_member WHERE user_id = $1::uuid AND tenant_id = current_setting('app.tenant_id')::uuid)
           OR t.assignee_id IS NULL AND t.status IN ('new', 'assigned')
         )`;
-        return tx.query(baseQuery + whereClause, [userId]);
+        params = [userId];
+        break;
     }
+
+    if (openOnly) {
+      whereClause += ` AND t.status IN ${openStatuses}`;
+    }
+
+    return tx.query(baseQuery + whereClause, params);
   }
 
   private mapTicket(row: any): TicketWithDetails {
@@ -186,11 +199,11 @@ export class TicketsService {
       const result = await tx.query(
         `INSERT INTO ticket_comment (tenant_id, ticket_id, author_id, body, is_internal)
          VALUES (current_setting('app.tenant_id')::uuid, $1, $2, $3, $4)
-         RETURNING id, kind, author, body, at`,
+         RETURNING id, author_id, body, is_internal, created_at`,
         [ticketId, userId, body, internal]
       );
       const r = result.rows[0];
-      return { id: r.id, kind: r.kind, author: r.author, body: r.body, at: r.at.toISOString() };
+      return { id: r.id, kind: 'comment', author: r.author_id, body: r.body, at: r.created_at.toISOString() };
     });
   }
 
