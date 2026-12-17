@@ -4,8 +4,8 @@
 -- =============================================================================
 
 -- Insert a demo tenant
-INSERT INTO tenant (id, name, domain, settings) VALUES
-  ('00000000-0000-0000-0000-000000000001', 'Acme Corporation', 'acme.example.com', '{}')
+INSERT INTO tenant (id, slug, name, settings) VALUES
+  ('00000000-0000-0000-0000-000000000001', 'acme', 'Acme Corporation', '{}')
 ON CONFLICT (id) DO NOTHING;
 
 -- Insert a 24x7 business calendar

@@ -101,3 +101,51 @@ export const STATUS_LABEL: Record<TicketStatus, string> = {
 export function columnOf(status: TicketStatus): ColumnId | null {
   return COLUMNS.find((c) => (c.statuses as readonly TicketStatus[]).includes(status))?.id ?? null;
 }
+
+// ========== Auth types ==========
+
+export interface User {
+  id: string;
+  tenantId: string;
+  email: string;
+  name: string;
+  roles: string[];
+  groups: string[];
+  avatarUrl?: string;
+}
+
+export interface AuthTokens {
+  accessToken: string;
+  refreshToken: string;
+  expiresIn: number;
+}
+
+export interface LoginCredentials {
+  email: string;
+  password: string;
+}
+
+export interface OidcLoginPayload {
+  idToken: string;
+}
+
+export type UserRole = 'tenant_admin' | 'group_manager' | 'agent' | 'end_user';
+
+export interface Notification {
+  id: string;
+  title: string;
+  body: string;
+  isRead: boolean;
+  createdAt: string;
+  readAt?: string | null;
+  ticketId?: string | null;
+}
+
+export interface Tenant {
+  id: string;
+  name: string;
+  domain: string;
+  settings: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+}

@@ -9,7 +9,7 @@ import { Separator } from '@/components/ui/separator';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
-import { api } from '@/lib/api';
+import { ticketsApi } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { Activity, STATUS_LABEL, TRANSITIONS, Ticket, TicketStatus } from '@/lib/types';
 import { SlaBadge } from './sla-badge';
@@ -50,7 +50,7 @@ export function TicketDrawer({
     setActivity([]);
     setDraft('');
     setError(null);
-    api
+    ticketsApi
       .activity(ticketId)
       .then((rows) => !cancelled && setActivity(rows))
       .catch((e: Error) => !cancelled && setError(e.message))
@@ -65,7 +65,7 @@ export function TicketDrawer({
     setSending(true);
     setError(null);
     try {
-      const entry = await api.comment(ticket.id, draft.trim(), internal);
+      const entry = await ticketsApi.comment(ticket.id, draft.trim(), internal);
       setActivity((rows) => [entry, ...rows]);
       setDraft('');
     } catch (e) {

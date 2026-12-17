@@ -2,7 +2,7 @@
  * NestJS + BullMQ + pg wiring for the SLA engine.
  * Requires: @nestjs/common, @nestjs/bullmq, bullmq, pg.
  */
-import { Injectable, Module, OnModuleInit } from '@nestjs/common';
+import { Inject, Injectable, Module, OnModuleInit } from '@nestjs/common';
 import { BullModule, InjectQueue, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job, Queue } from 'bullmq';
 import { Pool, PoolClient } from 'pg';
@@ -13,7 +13,7 @@ export const SLA_QUEUE = 'sla-timers';
 
 @Injectable()
 export class PgDb implements Db {
-  constructor(private readonly pool: Pool) {}
+  constructor(@Inject('PG_POOL') private readonly pool: Pool) {}
 
   withTenant<T>(tenantId: string, fn: (tx: Tx) => Promise<T>): Promise<T> {
     return this.run(fn, [

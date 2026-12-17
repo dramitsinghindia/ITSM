@@ -435,4 +435,50 @@ export class SlaService {
       await this.queue.schedule(`${job.slaId}.${job.generation}.${job.kind}.${job.threshold}`, job, runAt);
     }
   }
+
+  /** Get all SLA instances for a ticket. */
+  async getInstances(tenantId: string, ticketId: string): Promise<SlaInstance[]> {
+    return this.db.withTenant(tenantId, async (tx) => {
+      const rows = await tx.query<SlaRow>(`${SELECT_SLA} WHERE s.ticket_id = $1`, [ticketId]);
+      return rows.map(fromRow);
+    });
+  }
+
+  /** Pause a specific SLA instance (used by controller). */
+  async pauseClock(tenantId: string, instanceId: string, reason: 'pending_customer' | 'pending_vendor'): Promise<void> {
+    await this.db.withTenant(tenantId, async (tx) => {
+      const [row] = await tx.query<SlaRow>(`${SELECT_SLA} WHERE s.id = $1 FOR UPDATE OF s`, [instanceId]);
+      if (!row) return;
+      const sla = fromRow(row);
+      const cal = await this.calendars.get(tx, sla.calendarId);
+      const after = pauseClock(sla, cal, this.now());
+      await this.save(tx, after);
+      await this.emit(tx, after, 'sla.paused', { reason, from: sla.state });
+      await this.schedule(after, cal, row.warn_thresholds);
+    });
+  }
+
+  /** Resume a specific SLA instance (used by controller). */
+  async resumeClock(tenantId: string, instanceId: string): Promise<void> {
+    await this.db.withTenant(tenantId, async (tx) => {
+      const [row] = await tx.query<SlaRow>(`${SELECT_SLA} WHERE s.id = $1 FOR UPDATE OF s`, [instanceId]);
+      if (!row) return;
+      const sla = fromRow(row);
+      const cal = await this.calendars.get(tx, sla.calendarId);
+      const after = resumeClock(sla, cal, this.now());
+      await this.save(tx, after);
+      await this.emit(tx, after, 'sla.resumed', { from: sla.state });
+      await this.schedule(after, cal, row.warn_thresholds);
+    });
+  }
+
+  /** List all SLA policies for a tenant. */
+  async listPolicies(tenantId: string): Promise<SlaPolicy[]> {
+    return this.db.withTenant(tenantId, async (tx) => {
+      const rows = await tx.query<SlaPolicy>(
+        `SELECT id, calendar_id AS "calendarId", metric, target_minutes AS "targetMinutes", warn_thresholds AS "warnThresholds" FROM sla_policy ORDER BY id`,
+      );
+      return rows;
+    });
+  }
 }

@@ -1,0 +1,131 @@
+apiVersion: v1
+kind: Secret
+metadata:
+  name: itsm-backend-secret
+  namespace: itsm-prod
+type: Opaque
+stringData:
+  JWT_SECRET: change-me-in-production
+  JWT_EXPIRES_IN: 15m
+  JWT_REFRESH_EXPIRES_IN: 7d
+  LOG_LEVEL: info
+  NODE_ENV: production
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: itsm-backend
+  namespace: itsm-prod
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: itsm-backend
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        app: itsm-backend
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "4000"
+    spec:
+      containers:
+        - name: backend
+          image: ghcr.io/dramitsinghindia/itsm-backend:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 4000
+          env:
+            - name: PG_HOST
+              value: "itsm-postgres"
+            - name: PG_PORT
+              value: "5432"
+            - name: PG_DATABASE
+              value: "itsm"
+            - name: PG_USER
+              valueFrom:
+                secretKeyRef:
+                  name: itsm-db-secret
+                  key: POSTGRES_USER
+            - name: PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: itsm-db-secret
+                  key: POSTGRES_PASSWORD
+            - name: REDIS_HOST
+              value: "itsm-redis"
+            - name: REDIS_PORT
+              value: "6379"
+            - name: PORT
+              value: "4000"
+            - name: FRONTEND_URL
+              value: "https://itsm.example.com"
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: itsm-backend-secret
+                  key: JWT_SECRET
+            - name: JWT_EXPIRES_IN
+              valueFrom:
+                secretKeyRef:
+                  name: itsm-backend-secret
+                  key: JWT_EXPIRES_IN
+            - name: JWT_REFRESH_EXPIRES_IN
+              valueFrom:
+                secretKeyRef:
+                  name: itsm-backend-secret
+                  key: JWT_REFRESH_EXPIRES_IN
+            - name: LOG_LEVEL
+              valueFrom:
+                secretKeyRef:
+                  name: itsm-backend-secret
+                  key: LOG_LEVEL
+            - name: NODE_ENV
+              valueFrom:
+                secretKeyRef:
+                  name: itsm-backend-secret
+                  key: NODE_ENV
+          resources:
+            requests:
+              memory: "256Mi"
+              cpu: "250m"
+            limits:
+              memory: "1Gi"
+              cpu: "1000m"
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: 4000
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: 4000
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          startupProbe:
+            httpGet:
+              path: /health/startup
+              port: 4000
+            initialDelaySeconds: 10
+            periodSeconds: 5
+            failureThreshold: 30
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: itsm-backend
+  namespace: itsm-prod
+spec:
+  selector:
+    app: itsm-backend
+  ports:
+    - port: 80
+      targetPort: 4000
+  type: ClusterIP

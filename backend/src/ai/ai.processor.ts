@@ -2,14 +2,14 @@ import { Processor, WorkerHost, OnWorkerEvent } from '@nestjs/bullmq';
 import { Job } from 'bullmq';
 import { Injectable } from '@nestjs/common';
 import { TriageService } from './triage.service';
-import { DeflectionService } from './deflection.service';
+import { IncidentClusterService } from './triage.service';
 
 @Processor('ai', { concurrency: 5 })
 @Injectable()
 export class AiProcessor extends WorkerHost {
   constructor(
     private readonly triageService: TriageService,
-    private readonly deflectionService: DeflectionService
+    private readonly clusterService: IncidentClusterService
   ) {
     super();
   }
@@ -28,14 +28,14 @@ export class AiProcessor extends WorkerHost {
   private async handleTriage(job: Job) {
     const { ticketId, tenantId } = job.data;
     console.log(`Running triage for ticket ${ticketId}`);
-    await this.triageService.triageTicket(ticketId, tenantId);
+    await this.triageService.triage(tenantId, ticketId);
     return { success: true };
   }
 
   private async handleCluster(job: Job) {
-    const { ticketId } = job.data;
+    const { ticketId, tenantId } = job.data;
     console.log(`Checking cluster for ticket ${ticketId}`);
-    await this.triageService.findCluster(ticketId);
+    await this.clusterService.cluster(tenantId, ticketId);
     return { success: true };
   }
 

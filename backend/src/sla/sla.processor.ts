@@ -13,8 +13,8 @@ export class SlaProcessor extends WorkerHost {
   }
 
   async process(job: Job<TimerJob, any, string>): Promise<any> {
-    const { tenantId, instanceId, generation } = job.data;
-    console.log(`Processing SLA timer for ${instanceId} (gen ${generation})`);
+    const { tenantId, slaId, generation } = job.data;
+    console.log(`Processing SLA timer for ${slaId} (gen ${generation})`);
     await this.slaService.handleTimer(job.data);
     return { success: true };
   }

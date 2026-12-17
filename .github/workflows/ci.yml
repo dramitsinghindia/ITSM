@@ -1,0 +1,128 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  lint-and-typecheck:
+    name: Lint & Typecheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install backend deps
+        run: npm ci
+        working-directory: ./backend
+
+      - name: Install frontend deps
+        run: npm ci
+        working-directory: ./frontend
+
+      - name: Backend lint
+        run: npm run lint
+        working-directory: ./backend
+
+      - name: Backend typecheck
+        run: npx tsc --noEmit
+        working-directory: ./backend
+
+      - name: Frontend typecheck
+        run: npx tsc --noEmit
+        working-directory: ./frontend
+
+  backend-tests:
+    name: Backend Tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_DB: itsm
+          POSTGRES_USER: itsm_owner
+          POSTGRES_PASSWORD: itsm_password
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U itsm_owner -d itsm"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install deps
+        run: npm ci
+        working-directory: ./backend
+
+      - name: Apply schema
+        run: |
+          PGPASSWORD=itsm_password psql -h localhost -U itsm_owner -d itsm -f db/schema.sql
+          PGPASSWORD=itsm_password psql -h localhost -U itsm_owner -d itsm -f db/schema-enterprise-additions.sql
+          PGPASSWORD=itsm_password psql -h localhost -U itsm_owner -d itsm -f db/seed.sql
+        working-directory: ./backend
+
+      - name: Run tests
+        run: npm test
+        working-directory: ./backend
+        env:
+          PG_HOST: localhost
+          PG_PORT: 5432
+          PG_DATABASE: itsm
+          PG_USER: itsm_owner
+          PG_PASSWORD: itsm_password
+          REDIS_HOST: localhost
+          REDIS_PORT: 6379
+          JWT_SECRET: test-secret
+
+  security-scan:
+    name: Security Scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run Trivy vulnerability scanner
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: 'fs'
+          scan-ref: '.'
+          format: 'sarif'
+          output: 'trivy-results.sarif'
+          severity: 'CRITICAL,HIGH'
+
+      - name: Upload Trivy results to GitHub
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: 'trivy-results.sarif'
+
+      - name: Run Semgrep SAST
+        uses: returntocorp/semgrep-action@v1
+        with:
+          config: >-
+            p/owasp-top-ten
+            p/secrets

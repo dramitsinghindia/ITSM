@@ -1,14 +1,21 @@
-FROM node:20-alpine
+FROM node:20-alpine AS builder
 
 WORKDIR /app
 
-# Install dependencies
 COPY package*.json ./
-RUN npm ci
+RUN npm install
 
-# Copy source
 COPY . .
+RUN npm run build
+
+# Production stage with nginx
+FROM nginx:alpine
+
+COPY --from=builder /app/out /usr/share/nginx/html
+
+# Copy nginx config
+COPY nginx.conf /etc/nginx/conf.d/default.conf
 
 EXPOSE 3000
 
-CMD ["npm", "run", "dev"]
+CMD ["nginx", "-g", "daemon off;"]

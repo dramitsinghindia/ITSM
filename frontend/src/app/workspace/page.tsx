@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useCallback, useMemo, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { KanbanSquare, List, RefreshCw, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -11,8 +12,9 @@ import { TicketBoard } from '@/components/workspace/ticket-board';
 import { TicketDrawer } from '@/components/workspace/ticket-drawer';
 import { TicketList } from '@/components/workspace/ticket-list';
 import { slaTone } from '@/components/workspace/sla-badge';
-import { ApiError, api } from '@/lib/api';
+import { ApiError, ticketsApi } from '@/lib/api';
 import { useNow } from '@/lib/use-now';
+import { useAuth } from '@/lib/auth-context';
 import { STATUS_LABEL, Ticket, TicketStatus } from '@/lib/types';
 
 type View = 'board' | 'list';
@@ -25,6 +27,17 @@ const QUEUES = [
 ];
 
 export default function AgentWorkspacePage() {
+  const router = useRouter();
+  const { user, isLoading, isAuthenticated } = useAuth();
+
+  if (isLoading) {
+    return <div className="flex h-screen items-center justify-center">Loading session…</div>;
+  }
+  if (!isAuthenticated) {
+    router.replace('/auth/login');
+    return null;
+  }
+
   const [view, setView] = useState<View>('board');
   const [queue, setQueue] = useState('my-groups');
   const [tickets, setTickets] = useState<Ticket[]>([]);
@@ -39,7 +52,7 @@ export default function AgentWorkspacePage() {
     setLoading(true);
     setError(null);
     try {
-      setTickets(await api.listQueue(queue));
+      setTickets(await ticketsApi.listQueue(queue));
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not load the queue');
     } finally {
@@ -80,7 +93,7 @@ export default function AgentWorkspacePage() {
     async (ticket: Ticket, to: TicketStatus) => {
       replace({ ...ticket, status: to });
       try {
-        replace(await api.transition(ticket.id, to, ticket.version));
+        replace(await ticketsApi.transition(ticket.id, to, ticket.version));
       } catch (e) {
         replace(ticket);
         if (e instanceof ApiError && e.status === 409) {
@@ -96,7 +109,7 @@ export default function AgentWorkspacePage() {
 
   const acceptTriage = useCallback(async (ticket: Ticket) => {
     try {
-      replace(await api.acceptTriage(ticket.id, ticket.version));
+      replace(await ticketsApi.acceptTriage(ticket.id, ticket.version));
     } catch (e) {
       setNotice(e instanceof Error ? e.message : 'Could not apply the suggestion');
     }

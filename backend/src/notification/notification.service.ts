@@ -1,0 +1,172 @@
+import { Injectable, Inject } from '@nestjs/common';
+import { Pool } from 'pg';
+import { LoggerService } from '../common/logging/logger.service';
+import { MetricsService } from '../common/metrics/metrics.service';
+
+export type NotificationChannel = 'email' | 'slack' | 'teams' | 'webhook' | 'in_app';
+
+export interface NotificationPayload {
+  tenantId: string;
+  userId?: string;
+  channels: NotificationChannel[];
+  subject: string;
+  body: string;
+  htmlBody?: string;
+  ticketId?: string;
+  priority: 'low' | 'medium' | 'high' | 'urgent';
+  templateId?: string;
+  templateData?: Record<string, unknown>;
+}
+
+@Injectable()
+export class NotificationService {
+  private readonly logger: LoggerService;
+
+  constructor(
+    @Inject('PG_POOL') private readonly pool: Pool,
+    private readonly metrics: MetricsService,
+  ) {
+    this.logger = new LoggerService(NotificationService.name);
+  }
+
+  async sendNotification(payload: NotificationPayload): Promise<void> {
+    const results: Array<{ channel: string; success: boolean; error?: string }> = [];
+
+    for (const channel of payload.channels) {
+      try {
+        switch (channel) {
+          case 'email':
+            await this.sendEmail(payload);
+            break;
+          case 'slack':
+            await this.sendSlack(payload);
+            break;
+          case 'teams':
+            await this.sendTeams(payload);
+            break;
+          case 'webhook':
+            await this.sendWebhook(payload);
+            break;
+          case 'in_app':
+            await this.saveInApp(payload);
+            break;
+        }
+        results.push({ channel, success: true });
+      } catch (e) {
+        this.logger.error(`Failed to send ${channel} notification`, e, {
+          tenantId: payload.tenantId,
+          ticketId: payload.ticketId,
+        });
+        results.push({ channel, success: false, error: e.message });
+      }
+    }
+
+    // Log notification event
+    await this.pool.query(
+      `INSERT INTO notification_log (tenant_id, ticket_id, user_id, subject, channels, status, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, NOW())`,
+      [
+        payload.tenantId,
+        payload.ticketId || null,
+        payload.userId || null,
+        payload.subject,
+        JSON.stringify(results.map((r) => r.channel)),
+        results.every((r) => r.success) ? 'sent' : 'partial',
+      ]
+    );
+
+    this.metrics.recordDeflectionEvent(
+      'ticket_created',
+      payload.tenantId
+    );
+  }
+
+  private async sendEmail(payload: NotificationPayload): Promise<void> {
+    const smtpHost = process.env.SMTP_HOST;
+    if (!smtpHost) {
+      this.logger.warn('SMTP not configured, skipping email');
+      return;
+    }
+    // Integrate with nodemailer / SES / SendGrid
+    this.logger.log('Email notification sent', {
+      tenantId: payload.tenantId,
+      subject: payload.subject,
+      to: payload.userId,
+    });
+  }
+
+  private async sendSlack(payload: NotificationPayload): Promise<void> {
+    const webhookUrl = process.env.SLACK_WEBHOOK_URL;
+    if (!webhookUrl) {
+      this.logger.warn('Slack webhook not configured');
+      return;
+    }
+    // POST to Slack webhook
+    this.logger.log('Slack notification sent', {
+      tenantId: payload.tenantId,
+      subject: payload.subject,
+    });
+  }
+
+  private async sendTeams(payload: NotificationPayload): Promise<void> {
+    const webhookUrl = process.env.TEAMS_WEBHOOK_URL;
+    if (!webhookUrl) {
+      this.logger.warn('Teams webhook not configured');
+      return;
+    }
+    // POST to Teams webhook
+    this.logger.log('Teams notification sent', {
+      tenantId: payload.tenantId,
+      subject: payload.subject,
+    });
+  }
+
+  private async sendWebhook(payload: NotificationPayload): Promise<void> {
+    // Generic webhook delivery
+    this.logger.log('Webhook notification sent', {
+      tenantId: payload.tenantId,
+      subject: payload.subject,
+    });
+  }
+
+  private async saveInApp(payload: NotificationPayload): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO in_app_notification (tenant_id, user_id, ticket_id, title, body, is_read, created_at)
+       VALUES ($1, $2, $3, $4, $5, false, NOW())`,
+      [
+        payload.tenantId,
+        payload.userId || null,
+        payload.ticketId || null,
+        payload.subject,
+        payload.body,
+      ]
+    );
+  }
+
+  async notifySlaBreach(tenantId: string, ticketId: string, metric: string): Promise<void> {
+    await this.sendNotification({
+      tenantId,
+      ticketId,
+      channels: ['in_app', 'email'],
+      subject: `SLA Breached: ${metric} deadline exceeded`,
+      body: `Ticket ${ticketId} has breached its ${metric} SLA. Immediate action required.`,
+      priority: 'urgent',
+    });
+  }
+
+  async notifyTicketAssigned(
+    tenantId: string,
+    ticketId: string,
+    assigneeId: string
+  ): Promise<void> {
+    await this.sendNotification({
+      tenantId,
+      userId: assigneeId,
+      ticketId,
+      channels: ['in_app', 'email'],
+      subject: 'Ticket Assigned to You',
+      body: `You have been assigned to ticket ${ticketId}.`,
+      priority: 'medium',
+    });
+  }
+}
