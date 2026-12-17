@@ -1,0 +1,188 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { KanbanSquare, List, RefreshCw, Search } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { TooltipProvider } from '@/components/ui/tooltip';
+import { TicketBoard } from '@/components/workspace/ticket-board';
+import { TicketDrawer } from '@/components/workspace/ticket-drawer';
+import { TicketList } from '@/components/workspace/ticket-list';
+import { slaTone } from '@/components/workspace/sla-badge';
+import { ApiError, api } from '@/lib/api';
+import { useNow } from '@/lib/use-now';
+import { STATUS_LABEL, Ticket, TicketStatus } from '@/lib/types';
+
+type View = 'board' | 'list';
+
+const QUEUES = [
+  { id: 'my-groups', label: "My groups' queue" },
+  { id: 'mine', label: 'Assigned to me' },
+  { id: 'unassigned', label: 'Unassigned' },
+  { id: 'major', label: 'Major incidents' },
+];
+
+export default function AgentWorkspacePage() {
+  const [view, setView] = useState<View>('board');
+  const [queue, setQueue] = useState('my-groups');
+  const [tickets, setTickets] = useState<Ticket[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const now = useNow();
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      setTickets(await api.listQueue(queue));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not load the queue');
+    } finally {
+      setLoading(false);
+    }
+  }, [queue]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  // Live updates: the server pushes changed tickets for this queue over SSE.
+  useEffect(() => {
+    const stream = new EventSource(`/api/tickets/stream?queue=${encodeURIComponent(queue)}`);
+    stream.addEventListener('ticket', (event) => {
+      const next = JSON.parse((event as MessageEvent<string>).data) as Ticket & { removed?: boolean };
+      setTickets((current) => {
+        const rest = current.filter((t) => t.id !== next.id);
+        // Ignore an event older than what is already shown (out-of-order delivery).
+        const shown = current.find((t) => t.id === next.id);
+        if (shown && shown.version > next.version) return current;
+        return next.removed ? rest : [...rest, next];
+      });
+    });
+    return () => stream.close();
+  }, [queue]);
+
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(null), 5000);
+    return () => clearTimeout(t);
+  }, [notice]);
+
+  const replace = (next: Ticket) => setTickets((current) => current.map((t) => (t.id === next.id ? next : t)));
+
+  /** Optimistic move with rollback. A 409 means someone else changed the ticket first. */
+  const transition = useCallback(
+    async (ticket: Ticket, to: TicketStatus) => {
+      replace({ ...ticket, status: to });
+      try {
+        replace(await api.transition(ticket.id, to, ticket.version));
+      } catch (e) {
+        replace(ticket);
+        if (e instanceof ApiError && e.status === 409) {
+          setNotice(`${ticket.number} was changed by someone else. The queue has been refreshed.`);
+          void load();
+        } else {
+          setNotice(e instanceof Error ? e.message : `Could not move ${ticket.number}`);
+        }
+      }
+    },
+    [load],
+  );
+
+  const acceptTriage = useCallback(async (ticket: Ticket) => {
+    try {
+      replace(await api.acceptTriage(ticket.id, ticket.version));
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : 'Could not apply the suggestion');
+    }
+  }, []);
+
+  const visible = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return tickets;
+    return tickets.filter((t) => t.number.toLowerCase().includes(q) || t.title.toLowerCase().includes(q) || t.requester.name.toLowerCase().includes(q));
+  }, [tickets, search]);
+
+  const counts = useMemo(() => {
+    let breached = 0;
+    let atRisk = 0;
+    if (now > 0) {
+      for (const t of visible) {
+        if (!t.sla) continue;
+        const tone = slaTone(t.sla, now);
+        if (tone === 'breached') breached++;
+        else if (tone === 'warn' || tone === 'critical') atRisk++;
+      }
+    }
+    return { breached, atRisk };
+  }, [visible, now]);
+
+  const selected = tickets.find((t) => t.id === selectedId) ?? null;
+
+  return (
+    <TooltipProvider delayDuration={200}>
+      <div className="flex h-dvh flex-col gap-3 p-4">
+        <header className="flex flex-wrap items-center gap-3">
+          <h1 className="text-xl font-semibold">Agent workspace</h1>
+          <Select value={queue} onValueChange={setQueue}>
+            <SelectTrigger className="w-52" aria-label="Queue"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              {QUEUES.map((q) => (
+                <SelectItem key={q.id} value={q.id}>{q.label}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" aria-hidden />
+            <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Filter by number, title, requester" className="w-72 pl-8" aria-label="Filter tickets" />
+          </div>
+          <p className="text-sm text-muted-foreground" aria-live="polite">
+            {visible.length} open
+            {counts.breached > 0 && <span className="ml-2 font-medium text-red-600">{counts.breached} breached</span>}
+            {counts.atRisk > 0 && <span className="ml-2 font-medium text-amber-600">{counts.atRisk} at risk</span>}
+          </p>
+          <div className="ml-auto flex items-center gap-2">
+            <Button variant="ghost" size="icon" onClick={() => void load()} aria-label="Refresh queue" disabled={loading}>
+              <RefreshCw className={loading ? 'h-4 w-4 animate-spin' : 'h-4 w-4'} aria-hidden />
+            </Button>
+            <Tabs value={view} onValueChange={(v) => setView(v as View)}>
+              <TabsList>
+                <TabsTrigger value="board" className="gap-1.5"><KanbanSquare className="h-4 w-4" aria-hidden /> Board</TabsTrigger>
+                <TabsTrigger value="list" className="gap-1.5"><List className="h-4 w-4" aria-hidden /> List</TabsTrigger>
+              </TabsList>
+            </Tabs>
+          </div>
+        </header>
+
+        {notice && <p role="status" className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">{notice}</p>}
+
+        <main className="min-h-0 flex-1">
+          {error ? (
+            <div role="alert" className="flex h-full flex-col items-center justify-center gap-3 text-sm">
+              <p className="text-red-600">{error}</p>
+              <Button variant="outline" onClick={() => void load()}>Try again</Button>
+            </div>
+          ) : loading && tickets.length === 0 ? (
+            <p className="flex h-full items-center justify-center text-sm text-muted-foreground">Loading queue…</p>
+          ) : view === 'board' ? (
+            <TicketBoard
+              tickets={visible}
+              onOpen={setSelectedId}
+              onMove={transition}
+              onInvalidMove={(t, to) => setNotice(`${t.number} cannot move from ${STATUS_LABEL[t.status]} to ${STATUS_LABEL[to]}.`)}
+            />
+          ) : (
+            <TicketList tickets={visible} selectedId={selectedId} onOpen={setSelectedId} />
+          )}
+        </main>
+
+        <TicketDrawer ticket={selected} onClose={() => setSelectedId(null)} onTransition={transition} onAcceptTriage={acceptTriage} />
+      </div>
+    </TooltipProvider>
+  );
+}
