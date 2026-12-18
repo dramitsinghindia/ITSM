@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ALWAYS_ON, BusinessCalendar, addBusinessMs, businessMsBetween, isBusinessTime, validateCalendar } from './business-calendar';
-import { SlaInstance, completeClock, elapsedAt, pauseClock, resumeClock, retargetClock, startClock, timersFor } from './sla.service';
+import { SlaInstance, SlaPolicyCandidate, completeClock, elapsedAt, pauseClock, policyMatches, resumeClock, retargetClock, selectPolicies, startClock, timersFor } from './sla.service';
 
 const H = 3_600_000;
 const nineToFive = [{ start: '09:00', end: '17:00' }];
@@ -128,4 +128,33 @@ test('retarget on priority change keeps elapsed time', () => {
   assert.equal(up.dueAt, at('2026-11-17T13:00:00+05:30'));
   const already = retargetClock(sla, IST, 1 * H, at('2026-11-17T11:00:00+05:30')); // already over
   assert.equal(already.dueAt, at('2026-11-17T11:00:00+05:30'));
+});
+
+const target = { type: 'incident', priority: 2, impact: 2, urgency: 1, category: 'network', channel: 'portal' };
+const policy = (id: string, metric: 'response' | 'resolution', match: Record<string, unknown>, sortOrder: number): SlaPolicyCandidate => ({
+  id, metric, match, sortOrder, calendarId: 'cal', targetMinutes: 60, warnThresholds: [75, 90],
+});
+
+test('policy match: arrays mean one-of, scalars mean equality, unknown keys never match', () => {
+  assert.equal(policyMatches({}, target), true);
+  assert.equal(policyMatches({ priority: [1, 2] }, target), true);
+  assert.equal(policyMatches({ priority: [1] }, target), false);
+  assert.equal(policyMatches({ category: 'network', urgency: 1 }, target), true);
+  assert.equal(policyMatches({ category: 'email' }, target), false);
+  assert.equal(policyMatches({ prioirty: [2] }, target), false);
+});
+
+test('first matching policy per metric wins by sort order', () => {
+  const chosen = selectPolicies(
+    [
+      policy('catch-all-resp', 'response', {}, 100),
+      policy('p1-resp', 'response', { priority: [1] }, 10),
+      policy('p2-resp', 'response', { priority: [2] }, 20),
+      policy('net-res', 'resolution', { category: 'network' }, 50),
+      policy('catch-all-res', 'resolution', {}, 100),
+    ],
+    target,
+  );
+  assert.deepEqual(chosen.map((p) => p.id).sort(), ['net-res', 'p2-resp']);
+  assert.deepEqual(selectPolicies([policy('p1', 'response', { priority: [1] }, 1)], target), []);
 });

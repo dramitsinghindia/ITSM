@@ -6,7 +6,7 @@ import { TicketsProcessor } from './tickets.processor';
 import { SlaModule } from '../sla/sla.module';
 
 @Module({
-  imports: [SlaModule, BullModule.registerQueue({ name: 'tickets' })],
+  imports: [SlaModule, BullModule.registerQueue({ name: 'tickets' }, { name: 'ai' })],
   controllers: [TicketsController],
   providers: [TicketsService, TicketsProcessor],
   exports: [TicketsService],

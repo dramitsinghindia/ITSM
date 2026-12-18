@@ -1,7 +1,8 @@
 import { Controller, Get, Post, Body, Query, Param, UseGuards, ParseUUIDPipe, HttpCode, HttpStatus } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
-import { IsIn, IsObject, IsOptional, IsUUID } from 'class-validator';
+import { IsIn, IsObject, IsOptional } from 'class-validator';
+import { IsUuidFormat } from '../common/validation/is-uuid-format';
 import { TriageService, TriageSettings, DEFAULT_TRIAGE, IncidentClusterService } from './triage.service';
 import { DeflectionService } from './deflection.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -11,7 +12,7 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { User } from '../auth/auth.service';
 
 class TriageDto {
-  @IsUUID()
+  @IsUuidFormat()
   ticketId!: string;
 
   @IsOptional()
@@ -20,18 +21,18 @@ class TriageDto {
 }
 
 class FeedbackDto {
-  @IsUUID()
+  @IsUuidFormat()
   sessionId!: string;
 
   @IsIn(['viewed', 'solved', 'ticket_created'])
   outcome!: 'viewed' | 'solved' | 'ticket_created';
 
   @IsOptional()
-  @IsUUID()
+  @IsUuidFormat()
   articleId?: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsUuidFormat()
   ticketId?: string;
 }
 

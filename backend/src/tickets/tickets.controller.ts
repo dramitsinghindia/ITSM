@@ -2,8 +2,9 @@ import { Controller, Get, Post, Param, Body, Query, Res, UseGuards, ParseUUIDPip
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { SkipThrottle } from '@nestjs/throttler';
 import { Response } from 'express';
-import { IsBoolean, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, MaxLength, Min } from 'class-validator';
-import { TicketsService, TicketStatus, Actor, VALID_TRANSITIONS } from './tickets.service';
+import { IsBoolean, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Length, Max, MaxLength, Min } from 'class-validator';
+import { IsUuidFormat } from '../common/validation/is-uuid-format';
+import { TicketsService, TicketStatus, Actor, VALID_TRANSITIONS, NewTicket } from './tickets.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
 import { Permissions } from '../auth/decorators/permissions.decorator';
@@ -11,6 +12,60 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { User } from '../auth/auth.service';
 
 const STATUSES = Object.keys(VALID_TRANSITIONS);
+
+class CreateTicketDto {
+  @IsIn(['incident', 'request', 'problem', 'change'])
+  type!: NewTicket['type'];
+
+  @IsString()
+  @Length(3, 300)
+  title!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(20000)
+  description?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(3)
+  impact?: 1 | 2 | 3;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(3)
+  urgency?: 1 | 2 | 3;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  category?: string;
+
+  @IsOptional()
+  @IsUuidFormat()
+  categoryId?: string;
+
+  /** Staff only: raise on behalf of another user. */
+  @IsOptional()
+  @IsUuidFormat()
+  requesterId?: string;
+
+  /** Staff only. */
+  @IsOptional()
+  @IsUuidFormat()
+  assignmentGroupId?: string;
+
+  /** Staff only. */
+  @IsOptional()
+  @IsUuidFormat()
+  assigneeId?: string;
+
+  @IsOptional()
+  @IsIn(['portal', 'email', 'slack', 'teams', 'api', 'monitoring', 'phone'])
+  channel?: NewTicket['channel'];
+}
 
 class CommentDto {
   @IsString()
@@ -56,6 +111,19 @@ export class TicketsController {
   @Permissions('tickets:read')
   async listQueue(@Query('queue') queue: string, @Query('open') open: string, @CurrentUser() user: User) {
     return this.ticketsService.listQueue(actorOf(user), queue || 'my-groups', open !== 'false');
+  }
+
+  @Post()
+  @Permissions('tickets:create')
+  async create(@Body() body: CreateTicketDto, @CurrentUser() user: User) {
+    return this.ticketsService.createTicket(actorOf(user), body);
+  }
+
+  /** Categories (and, for staff, assignment groups) for the new-ticket form. */
+  @Get('options')
+  @Permissions('tickets:create')
+  async options(@CurrentUser() user: User) {
+    return this.ticketsService.formOptions(actorOf(user));
   }
 
   /**

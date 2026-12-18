@@ -46,6 +46,26 @@ export interface Ticket {
   updatedAt: string;
 }
 
+export type TicketType = 'incident' | 'request' | 'problem' | 'change';
+
+export interface NewTicketInput {
+  type: TicketType;
+  title: string;
+  description?: string;
+  /** 1 = whole organisation affected, 3 = one person. */
+  impact?: 1 | 2 | 3;
+  /** 1 = work stopped, 3 = inconvenience. */
+  urgency?: 1 | 2 | 3;
+  categoryId?: string;
+  assignmentGroupId?: string;
+}
+
+export interface TicketFormOptions {
+  categories: Array<{ id: string; name: string }>;
+  /** Empty for end users, who cannot route tickets. */
+  groups: Array<{ id: string; name: string }>;
+}
+
 export interface Activity {
   id: string;
   kind: 'comment' | 'work_note' | 'status' | 'sla' | 'system';

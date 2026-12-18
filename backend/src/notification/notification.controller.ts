@@ -11,7 +11,8 @@ import {
   ParseUUIDPipe,
 } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
-import { ArrayNotEmpty, IsArray, IsIn, IsNotEmpty, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
+import { ArrayNotEmpty, IsArray, IsIn, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
+import { IsUuidFormat } from '../common/validation/is-uuid-format';
 import { NotificationService, NotificationChannel } from './notification.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
@@ -21,7 +22,7 @@ import { User } from '../auth/auth.service';
 
 class SendNotificationDto {
   @IsOptional()
-  @IsUUID()
+  @IsUuidFormat()
   userId?: string;
 
   @IsArray()
@@ -40,7 +41,7 @@ class SendNotificationDto {
   body!: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsUuidFormat()
   ticketId?: string;
 
   @IsIn(['low', 'medium', 'high', 'urgent'])

@@ -215,6 +215,8 @@ GET    /api/auth/me                 # Current user profile
 ### Tickets
 ```
 GET    /api/tickets?queue=my-groups&open=true
+POST   /api/tickets                 # create: SLA clocks start from matching policies, emits ticket.created
+GET    /api/tickets/options         # categories (and groups for staff) for the create form
 GET    /api/tickets/stream?queue=my-groups&access_token=...   # SSE (EventSource cannot send headers)
 GET    /api/tickets/:id
 GET    /api/tickets/:id/activity

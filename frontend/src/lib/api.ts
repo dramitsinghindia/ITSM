@@ -8,6 +8,8 @@ import type {
   OidcLoginPayload,
   Notification,
   Tenant,
+  NewTicketInput,
+  TicketFormOptions,
 } from './types';
 
 export class ApiError extends Error {
@@ -185,6 +187,11 @@ export const ticketsApi = {
     request<any[]>(`/tickets?queue=${encodeURIComponent(queue)}&open=true`).then((rows) => rows.map(mapTicket)),
 
   get: (ticketId: string) => request<any>(`/tickets/${ticketId}`).then(mapTicket),
+
+  create: (input: NewTicketInput) =>
+    request<any>('/tickets', { method: 'POST', body: JSON.stringify(input) }).then(mapTicket),
+
+  options: () => request<TicketFormOptions>('/tickets/options'),
 
   activity: (ticketId: string) => request<Activity[]>(`/tickets/${ticketId}/activity`),
 

@@ -3,6 +3,9 @@ import { PoolClient } from 'pg';
 import { Database } from './database.module';
 import { SlaService, SlaView, Tx } from '../sla/sla.service';
 import { MetricsService } from '../common/metrics/metrics.service';
+import { InjectQueue } from '@nestjs/bullmq';
+import { Queue } from 'bullmq';
+import { LoggerService } from '../common/logging/logger.service';
 
 export type TicketStatus =
   | 'new'
@@ -27,6 +30,20 @@ export const VALID_TRANSITIONS: Record<TicketStatus, TicketStatus[]> = {
   closed: [],
   cancelled: [],
 };
+
+export interface NewTicket {
+  type: 'incident' | 'request' | 'problem' | 'change';
+  title: string;
+  description?: string;
+  impact?: 1 | 2 | 3;
+  urgency?: 1 | 2 | 3;
+  category?: string;
+  categoryId?: string;
+  requesterId?: string;
+  assignmentGroupId?: string;
+  assigneeId?: string;
+  channel?: 'portal' | 'email' | 'slack' | 'teams' | 'api' | 'monitoring' | 'phone';
+}
 
 /** Who is acting. Always taken from the verified access token. */
 export interface Actor {
@@ -113,7 +130,10 @@ export class TicketsService {
     @Inject('DATABASE') private readonly db: Database,
     private readonly sla: SlaService,
     private readonly metrics: MetricsService,
+    @InjectQueue('ai') private readonly aiQueue: Queue,
   ) {}
+
+  private readonly logger = new LoggerService(TicketsService.name);
 
   private run<T>(actor: Actor, fn: (tx: PoolClient) => Promise<T>): Promise<T> {
     return this.db.withTenant(actor.tenantId, fn, { actorId: actor.id, roles: actor.roles });
@@ -163,6 +183,90 @@ export class TicketsService {
 
       const result = await tx.query(`${TICKET_SELECT}${where} ORDER BY t.priority, t.created_at LIMIT 500`, params);
       return this.withSla(tx, result.rows);
+    });
+  }
+
+  async createTicket(actor: Actor, input: NewTicket): Promise<TicketWithDetails> {
+    const staff = isStaff(actor);
+    // End users raise tickets for themselves only and cannot route them.
+    if (!staff && (input.requesterId && input.requesterId !== actor.id)) {
+      throw new BadRequestException('You can only raise tickets for yourself');
+    }
+    const routed = staff ? input : { ...input, assignmentGroupId: undefined, assigneeId: undefined, channel: 'portal' as const };
+
+    const ticket = await this.run(actor, async (tx) => {
+      const status = routed.assigneeId || routed.assignmentGroupId ? 'assigned' : 'new';
+      // number, priority (impact x urgency matrix), and version are set by the ticket_before_write trigger.
+      const inserted = await tx.query(
+        `INSERT INTO ticket (tenant_id, type, status, title, description, impact, urgency, category, category_id,
+                             requester_id, assignment_group_id, assignee_id, channel)
+         VALUES (current_setting('app.tenant_id')::uuid, $1, $2, $3, $4, $5, $6,
+                 COALESCE($7, (SELECT lower(name) FROM catalog_category
+                                 WHERE tenant_id = current_setting('app.tenant_id')::uuid AND id = $8::uuid)),
+                 $8, $9, $10, $11, $12)
+         RETURNING id, type, priority, impact, urgency, category, channel, number`,
+        [
+          routed.type,
+          status,
+          routed.title.trim(),
+          routed.description?.trim() ?? '',
+          routed.impact ?? 3,
+          routed.urgency ?? 3,
+          routed.category ?? null,
+          routed.categoryId ?? null,
+          routed.requesterId ?? actor.id,
+          routed.assignmentGroupId ?? null,
+          routed.assigneeId ?? null,
+          routed.channel ?? (staff ? 'phone' : 'portal'),
+        ],
+      );
+      const row = inserted.rows[0];
+
+      const policies = await this.sla.policiesFor(asTx(tx), {
+        type: row.type,
+        priority: row.priority,
+        impact: row.impact,
+        urgency: row.urgency,
+        category: row.category,
+        channel: row.channel,
+      });
+      await this.sla.startForTicket(asTx(tx), actor.tenantId, row.id, policies);
+
+      // Outbox: committed with the ticket, relayed to rules and notifications.
+      await tx.query(
+        `INSERT INTO outbox_event (tenant_id, event_type, entity_type, entity_id, payload)
+         VALUES (current_setting('app.tenant_id')::uuid, 'ticket.created', 'ticket', $1, $2)`,
+        [row.id, JSON.stringify({ number: row.number, type: row.type, priority: row.priority, createdBy: actor.id, slaPolicies: policies.map((p) => p.id) })],
+      );
+      return this.load(tx, actor, row.id);
+    });
+
+    this.metrics.recordTicketCreated(ticket.type, ticket.priority, actor.tenantId);
+    // AI triage and clustering run on the worker queue after commit, never in the request.
+    if (process.env.OPENAI_API_KEY && ticket.type === 'incident') {
+      const data = { tenantId: actor.tenantId, ticketId: ticket.id };
+      await this.aiQueue
+        .addBulk([
+          { name: 'triage', data, opts: { jobId: `triage.${ticket.id}`, attempts: 3, backoff: { type: 'exponential', delay: 5000 } } },
+          { name: 'cluster', data, opts: { jobId: `cluster.${ticket.id}`, delay: 30_000 } },
+        ])
+        .catch((e) => this.logger.warn('Could not enqueue AI jobs', { ticketId: ticket.id, error: (e as Error).message }));
+    }
+    return ticket;
+  }
+
+  /** Choices for the new-ticket form. */
+  async formOptions(actor: Actor) {
+    return this.run(actor, async (tx) => {
+      const categories = await tx.query(
+        `SELECT id, name FROM catalog_category WHERE tenant_id = current_setting('app.tenant_id')::uuid ORDER BY sort_order, name`,
+      );
+      const groups = isStaff(actor)
+        ? await tx.query(
+            `SELECT id, name FROM assignment_group WHERE tenant_id = current_setting('app.tenant_id')::uuid ORDER BY name`,
+          )
+        : { rows: [] };
+      return { categories: categories.rows, groups: groups.rows };
     });
   }
 

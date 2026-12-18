@@ -4,7 +4,7 @@ import { PERMISSIONS_KEY } from '../decorators/permissions.decorator';
 import { LoggerService } from '../../common/logging/logger.service';
 
 type Permission = 
-  | 'tickets:read' | 'tickets:write' | 'tickets:delete'
+  | 'tickets:read' | 'tickets:create' | 'tickets:write' | 'tickets:delete'
   | 'tickets:transition' | 'tickets:assign'
   | 'sla:read' | 'sla:write'
   | 'ai:read' | 'ai:write'
@@ -15,7 +15,7 @@ type Permission =
 
 const ROLE_PERMISSIONS: Record<string, Permission[]> = {
   tenant_admin: [
-    'tickets:read', 'tickets:write', 'tickets:delete', 'tickets:transition', 'tickets:assign',
+    'tickets:read', 'tickets:create', 'tickets:write', 'tickets:delete', 'tickets:transition', 'tickets:assign',
     'sla:read', 'sla:write',
     'ai:read', 'ai:write',
     'kb:read', 'kb:write', 'kb:publish',
@@ -24,20 +24,21 @@ const ROLE_PERMISSIONS: Record<string, Permission[]> = {
     'reports:read', 'reports:write',
   ],
   group_manager: [
-    'tickets:read', 'tickets:write', 'tickets:transition', 'tickets:assign',
+    'tickets:read', 'tickets:create', 'tickets:write', 'tickets:transition', 'tickets:assign',
     'sla:read',
     'kb:read', 'kb:write',
     'cmdb:read',
     'reports:read',
   ],
   agent: [
-    'tickets:read', 'tickets:write', 'tickets:transition',
+    'tickets:read', 'tickets:create', 'tickets:write', 'tickets:transition',
     'sla:read',
     'kb:read',
     'cmdb:read',
   ],
   end_user: [
     'tickets:read', // own tickets only (enforced by RLS)
+    'tickets:create', // raise tickets for themselves
     'kb:read', // public/internal only (enforced by RLS)
   ],
 };

@@ -2,7 +2,7 @@
 
 import { useEffect, useCallback, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { KanbanSquare, List, LogOut, RefreshCw, Search } from 'lucide-react';
+import { KanbanSquare, List, LogOut, Plus, RefreshCw, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -11,6 +11,7 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import { TicketBoard } from '@/components/workspace/ticket-board';
 import { TicketDrawer } from '@/components/workspace/ticket-drawer';
 import { TicketList } from '@/components/workspace/ticket-list';
+import { NewTicketSheet } from '@/components/workspace/new-ticket-sheet';
 import { slaTone } from '@/components/workspace/sla-badge';
 import { ApiError, ticketsApi } from '@/lib/api';
 import { useNow } from '@/lib/use-now';
@@ -52,6 +53,7 @@ function AgentWorkspace() {
   const [notice, setNotice] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
   const now = useNow();
 
   const load = useCallback(async () => {
@@ -142,6 +144,17 @@ function AgentWorkspace() {
     return { breached, atRisk };
   }, [visible, now]);
 
+  // Show the new ticket even if it falls outside the current queue, and open it.
+  const onCreated = useCallback(
+    async (ticket: Ticket) => {
+      setNotice(`${ticket.number} created`);
+      await load();
+      setTickets((current) => (current.some((t) => t.id === ticket.id) ? current : [...current, ticket]));
+      setSelectedId(ticket.id);
+    },
+    [load],
+  );
+
   const selected = tickets.find((t) => t.id === selectedId) ?? null;
 
   return (
@@ -167,6 +180,9 @@ function AgentWorkspace() {
             {counts.atRisk > 0 && <span className="ml-2 font-medium text-amber-600">{counts.atRisk} at risk</span>}
           </p>
           <div className="ml-auto flex items-center gap-2">
+            <Button size="sm" onClick={() => setCreating(true)} className="gap-1.5">
+              <Plus className="h-4 w-4" aria-hidden /> New ticket
+            </Button>
             <Button variant="ghost" size="icon" onClick={() => void load()} aria-label="Refresh queue" disabled={loading}>
               <RefreshCw className={loading ? 'h-4 w-4 animate-spin' : 'h-4 w-4'} aria-hidden />
             </Button>
@@ -205,6 +221,7 @@ function AgentWorkspace() {
           )}
         </main>
 
+        <NewTicketSheet open={creating} onOpenChange={setCreating} onCreated={(t) => void onCreated(t)} />
         <TicketDrawer ticket={selected} onClose={() => setSelectedId(null)} onTransition={transition} onAcceptTriage={acceptTriage} />
       </div>
     </TooltipProvider>

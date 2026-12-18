@@ -79,6 +79,46 @@ export interface SlaPolicy {
   warnThresholds: number[];
 }
 
+/** A policy as stored, with the targeting rules used to pick it for a ticket. */
+export interface SlaPolicyCandidate extends SlaPolicy {
+  /** e.g. {"priority":[1,2], "category":"network"}; an empty object matches everything. */
+  match: Record<string, unknown>;
+  sortOrder: number;
+}
+
+/** The ticket fields a policy's `match` can test. */
+export interface PolicyTarget {
+  type: string;
+  priority: number;
+  impact: number;
+  urgency: number;
+  category: string | null;
+  channel: string;
+}
+
+/**
+ * Every key in `match` must hold: an array means "one of", anything else means
+ * equality. Unknown keys never match, so a typo cannot silently widen a policy.
+ */
+export function policyMatches(match: Record<string, unknown>, target: PolicyTarget): boolean {
+  return Object.entries(match ?? {}).every(([key, expected]) => {
+    if (!(key in target)) return false;
+    const actual = target[key as keyof PolicyTarget];
+    return Array.isArray(expected) ? expected.includes(actual) : expected === actual;
+  });
+}
+
+/** First matching policy (lowest sort order) for each metric. */
+export function selectPolicies(candidates: SlaPolicyCandidate[], target: PolicyTarget): SlaPolicy[] {
+  const chosen = new Map<SlaMetric, SlaPolicy>();
+  for (const p of [...candidates].sort((a, b) => a.sortOrder - b.sortOrder)) {
+    if (!chosen.has(p.metric) && policyMatches(p.match, target)) {
+      chosen.set(p.metric, { id: p.id, calendarId: p.calendarId, metric: p.metric, targetMinutes: p.targetMinutes, warnThresholds: p.warnThresholds });
+    }
+  }
+  return [...chosen.values()];
+}
+
 /** Ticket statuses that stop the clock. */
 export const PAUSING_STATUSES: ReadonlySet<string> = new Set(['pending_customer', 'pending_vendor']);
 
@@ -278,6 +318,18 @@ export class SlaService {
     private readonly calendars: CalendarRepo,
     private readonly now: Clock = Date.now,
   ) {}
+
+  /** Active policies of the tenant (from the transaction's context) that apply to this ticket. */
+  async policiesFor(tx: Tx, target: PolicyTarget): Promise<SlaPolicy[]> {
+    const rows = await tx.query<SlaPolicyCandidate>(
+      `SELECT id, calendar_id AS "calendarId", metric, target_minutes AS "targetMinutes",
+              warn_thresholds AS "warnThresholds", match, sort_order AS "sortOrder"
+         FROM sla_policy
+        WHERE tenant_id = current_setting('app.tenant_id')::uuid AND active AND ticket_type::text = $1`,
+      [target.type],
+    );
+    return selectPolicies(rows, target);
+  }
 
   /** Called in the transaction that creates the ticket. */
   async startForTicket(tx: Tx, tenantId: string, ticketId: string, policies: SlaPolicy[]): Promise<void> {
