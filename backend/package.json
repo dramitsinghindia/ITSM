@@ -8,12 +8,11 @@
     "start": "nest start",
     "start:dev": "nest start --watch",
     "start:prod": "node dist/main",
-    "test": "node --test src/**/*.test.ts",
-    "test:watch": "node --watch --test src/**/*.test.ts",
-    "test:cov": "node --test --experimental-test-coverage src/**/*.test.ts",
+    "test": "node --require ts-node/register --test src/sla/sla.test.ts",
+    "test:watch": "node --require ts-node/register --watch --test src/sla/sla.test.ts",
+    "test:cov": "node --require ts-node/register --test --experimental-test-coverage src/sla/sla.test.ts",
     "lint": "eslint src --ext .ts",
-    "migration:generate": "ts-node -r tsconfig-paths/register ./node_modules/.bin/typeorm migration:generate",
-    "migration:run": "ts-node -r tsconfig-paths/register ./node_modules/.bin/typeorm migration:run"
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@nestjs/common": "^10.3.0",
@@ -41,6 +40,8 @@
     "helmet": "^7.1.0",
     "class-validator": "^0.14.1",
     "class-transformer": "^0.5.1",
+    "cookie-parser": "^1.4.6",
+    "jose": "^4.15.9",
     "bcrypt": "^5.1.1",
     "redis": "^6.4.0"
   },
@@ -54,6 +55,7 @@
     "@types/passport-jwt": "^4.0.0",
     "@types/passport-http-bearer": "^1.0.4",
     "@types/bcrypt": "^5.0.2",
+    "@types/cookie-parser": "^1.4.7",
     "typescript": "^5.3.3",
     "ts-node": "^10.9.2",
     "tsconfig-paths": "^4.2.0",

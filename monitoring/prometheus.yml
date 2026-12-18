@@ -2,36 +2,20 @@ global:
   scrape_interval: 15s
   evaluation_interval: 15s
   external_labels:
-    environment: production
+    environment: local
     service: itsm-platform
 
 scrape_configs:
   - job_name: 'itsm-backend'
     static_configs:
       - targets: ['backend:4000']
-    metrics_path: /metrics
+    # The API serves everything under the global /api prefix.
+    metrics_path: /api/metrics
     scrape_interval: 10s
 
-  - job_name: 'postgres'
+  - job_name: 'prometheus'
     static_configs:
-      - targets: ['postgres-exporter:9187']
-    scrape_interval: 30s
+      - targets: ['localhost:9090']
 
-  - job_name: 'redis'
-    static_configs:
-      - targets: ['redis-exporter:9121']
-    scrape_interval: 30s
-
-  - job_name: 'node'
-    static_configs:
-      - targets: ['node-exporter:9100']
-    scrape_interval: 30s
-
-alerting:
-  alertmanagers:
-    - static_configs:
-        - targets:
-          - alertmanager:9093
-
-rule_files:
-  - /etc/prometheus/rules/*.yml
+  # Add postgres-exporter / redis-exporter / node-exporter jobs (and an
+  # alertmanager) here once those services are added to docker-compose.yml.

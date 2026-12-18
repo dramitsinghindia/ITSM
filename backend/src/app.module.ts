@@ -2,8 +2,8 @@ import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { BullModule } from '@nestjs/bullmq';
 import { TerminusModule } from '@nestjs/terminus';
-import { ThrottlerModule } from '@nestjs/throttler';
 import { TicketsModule } from './tickets/tickets.module';
+import { DatabaseModule } from './tickets/database.module';
 import { SlaModule } from './sla/sla.module';
 import { AiModule } from './ai/ai.module';
 import { HealthModule } from './health/health.module';
@@ -18,25 +18,8 @@ import { TenantModule } from './tenant/tenant.module';
   imports: [
     ConfigModule.forRoot({ isGlobal: true, envFilePath: ['.env'] }),
     TerminusModule,
-    ThrottlerModule.forRoot({
-      throttlers: [
-        {
-          name: 'default',
-          ttl: parseInt(process.env.RATE_LIMIT_TTL || '60000', 10),
-          limit: parseInt(process.env.RATE_LIMIT_DEFAULT || '100', 10),
-        },
-        {
-          name: 'auth',
-          ttl: 60000,
-          limit: parseInt(process.env.RATE_LIMIT_AUTH || '10', 10),
-        },
-        {
-          name: 'ai',
-          ttl: 60000,
-          limit: parseInt(process.env.RATE_LIMIT_AI || '20', 10),
-        },
-      ],
-    }),
+    // Rate limiting (ThrottlerModule + global guard) is configured once, in RateLimitModule.
+    RateLimitModule,
     BullModule.forRoot({
       connection: {
         host: process.env.REDIS_HOST || 'localhost',
@@ -44,8 +27,8 @@ import { TenantModule } from './tenant/tenant.module';
         password: process.env.REDIS_PASSWORD || undefined,
       },
     }),
+    DatabaseModule,
     LoggerModule,
-    RateLimitModule,
     MetricsModule,
     AuthModule,
     TicketsModule,

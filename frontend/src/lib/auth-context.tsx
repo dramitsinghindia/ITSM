@@ -1,13 +1,6 @@
 'use client';
 
-import {
-  createContext,
-  useContext,
-  useEffect,
-  useState,
-  useCallback,
-  ReactNode,
-} from 'react';
+import { createContext, useContext, useEffect, useState, useCallback, ReactNode } from 'react';
 import type { User, AuthTokens } from './types';
 import { authApi, clearTokens, getAccessToken, getRefreshToken, setTokens } from './api';
 
@@ -18,7 +11,7 @@ interface AuthContextType {
   isAuthenticated: boolean;
   login: (email: string, password: string) => Promise<void>;
   oidcLogin: (idToken: string) => Promise<void>;
-  logout: () => void;
+  logout: () => Promise<void>;
   refresh: () => Promise<void>;
 }
 
@@ -29,53 +22,64 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [tokens, setTokensState] = useState<AuthTokens | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
+  // Restore a saved session once, then validate it against the server.
   useEffect(() => {
     const at = getAccessToken();
     const rt = getRefreshToken();
-    if (at && rt) {
-      setTokensState({ accessToken: at, refreshToken: rt, expiresIn: 0 });
-    }
-  }, []);
-
-  useEffect(() => {
-    if (tokens?.accessToken) {
-      void authApi.me()
-        .then(setUser)
-        .catch(() => {
-          clearTokens();
-          setTokensState(null);
-          setUser(null);
-        })
-        .finally(() => setIsLoading(false));
-    } else {
+    if (!at || !rt) {
       setIsLoading(false);
+      return;
     }
-  }, [tokens]);
-
-  const login = useCallback(async (email: string, password: string) => {
-    const data = await authApi.login({ email, password });
-    setTokensState(data as AuthTokens);
-    setTokens(data.accessToken, data.refreshToken);
-    const me = await authApi.me();
-    setUser(me as User);
+    let cancelled = false;
+    authApi
+      .me()
+      .then((me) => {
+        if (cancelled) return;
+        // me() may have refreshed the tokens; read the current ones.
+        setTokensState({ accessToken: getAccessToken() ?? at, refreshToken: getRefreshToken() ?? rt, expiresIn: 0 });
+        setUser(me);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        clearTokens();
+        setTokensState(null);
+        setUser(null);
+      })
+      .finally(() => !cancelled && setIsLoading(false));
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  const oidcLogin = useCallback(async (idToken: string) => {
-    const data = await authApi.oidcLogin({ idToken });
-    setTokensState(data as AuthTokens);
+  const startSession = useCallback(async (data: AuthTokens) => {
     setTokens(data.accessToken, data.refreshToken);
     const me = await authApi.me();
-    setUser(me as User);
+    setTokensState(data);
+    setUser(me);
   }, []);
+
+  const login = useCallback(
+    async (email: string, password: string) => startSession(await authApi.login({ email, password })),
+    [startSession],
+  );
+
+  const oidcLogin = useCallback(
+    async (idToken: string) => startSession(await authApi.oidcLogin({ idToken })),
+    [startSession],
+  );
 
   const refresh = useCallback(async () => {
-    if (!tokens?.refreshToken) throw new Error('No refresh token');
     const data = await authApi.refresh();
-    setTokensState(data as AuthTokens);
     setTokens(data.accessToken, data.refreshToken);
-  }, [tokens]);
+    setTokensState(data);
+  }, []);
 
-  const logout = useCallback(() => {
+  const logout = useCallback(async () => {
+    try {
+      await authApi.logout();
+    } catch {
+      // The local session is cleared regardless.
+    }
     clearTokens();
     setTokensState(null);
     setUser(null);
@@ -86,7 +90,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     user,
     tokens,
     isLoading,
-    isAuthenticated: !!tokens?.accessToken,
+    isAuthenticated: !!tokens?.accessToken && !!user,
     login,
     oidcLogin,
     logout,
@@ -107,6 +111,5 @@ export function useAuth() {
 export function useRequireAuth() {
   const { user, isLoading, isAuthenticated } = useAuth();
   if (isLoading) return { user, isLoading: true, isAuthenticated: false };
-  if (!isAuthenticated) return { user, isLoading: false, isAuthenticated: false };
-  return { user, isLoading: false, isAuthenticated: true };
+  return { user, isLoading: false, isAuthenticated };
 }

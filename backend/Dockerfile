@@ -2,34 +2,27 @@ FROM node:20-alpine AS builder
 
 WORKDIR /app
 
-# Install build dependencies for native modules
+# Build dependencies for native modules (bcrypt)
 RUN apk add --no-cache python3 make g++
 
-# Copy package files
 COPY package*.json ./
+RUN npm ci
 
-# Install dependencies
-RUN npm install
-
-# Copy source code
 COPY . .
-
-# Build TypeScript
-RUN npm run build
+RUN npm run build && npm prune --omit=dev
 
 # Production stage
 FROM node:20-alpine
 
 WORKDIR /app
+ENV NODE_ENV=production
 
-# Install production dependencies only
 COPY package*.json ./
-RUN npm install --omit=dev
-
-# Copy built output
-COPY --from=builder /app/dist ./dist
+# Pruned production dependencies, including the natively built bcrypt binding
 COPY --from=builder /app/node_modules ./node_modules
+COPY --from=builder /app/dist ./dist
 
+USER node
 EXPOSE 4000
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \

@@ -129,7 +129,7 @@ export interface OidcLoginPayload {
   idToken: string;
 }
 
-export type UserRole = 'tenant_admin' | 'group_manager' | 'agent' | 'end_user';
+export type UserRole = 'tenant_admin' | 'change_manager' | 'tier2_specialist' | 'tier1_agent' | 'end_user';
 
 export interface Notification {
   id: string;
@@ -143,9 +143,8 @@ export interface Notification {
 
 export interface Tenant {
   id: string;
+  slug: string;
   name: string;
-  domain: string;
   settings: Record<string, unknown>;
   createdAt: string;
-  updatedAt: string;
 }

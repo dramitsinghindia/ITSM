@@ -25,6 +25,8 @@ export class RedisHealthIndicator extends HealthIndicator {
       password: this.config.get('REDIS_PASSWORD') || undefined,
     });
     
+    // Without an error listener a dropped Redis connection crashes the process.
+    this.client.on('error', (err) => this.logger.warn('Redis health client error', { error: err.message }));
     await this.client.connect();
     return this.client;
   }

@@ -8,6 +8,7 @@ import { Job, Queue } from 'bullmq';
 import { Pool, PoolClient } from 'pg';
 import { BusinessCalendar, Weekday, WorkInterval } from './business-calendar';
 import { CalendarRepo, Db, SlaService, TimerJob, TimerQueue, Tx } from './sla.service';
+import { SlaController } from './sla.controller';
 
 export const SLA_QUEUE = 'sla-timers';
 
@@ -108,6 +109,7 @@ export class SlaTimerProcessor extends WorkerHost implements OnModuleInit {
 
 @Module({
   imports: [BullModule.registerQueue({ name: SLA_QUEUE })],
+  controllers: [SlaController],
   providers: [
     PgDb,
     PgCalendarRepo,
@@ -119,6 +121,6 @@ export class SlaTimerProcessor extends WorkerHost implements OnModuleInit {
       inject: [PgDb, BullTimerQueue, PgCalendarRepo],
     },
   ],
-  exports: [SlaService],
+  exports: [SlaService, PgDb],
 })
 export class SlaModule {}

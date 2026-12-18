@@ -127,7 +127,8 @@ const NEIGHBOUR_SQL = `
 SELECT t.number, 1 - (t.embedding <=> $1::vector) AS similarity,
        t.category, t.assignment_group_id AS "groupId", t.impact, t.urgency
   FROM ticket t
- WHERE t.type = 'incident'
+ WHERE t.tenant_id = current_setting('app.tenant_id')::uuid
+   AND t.type = 'incident'
    AND t.status IN ('resolved', 'closed')
    AND t.embedding IS NOT NULL
    AND t.id <> $2
@@ -204,8 +205,8 @@ export class TriageService {
    */
   private async askLlm(tenantId: string, ticket: TicketRow, prior: TriageSuggestion): Promise<TriageSuggestion | null> {
     const { categories, groups } = await this.db.withTenant(tenantId, async (tx) => ({
-      categories: (await tx.query<{ category: string }>(`SELECT DISTINCT category FROM ticket WHERE category IS NOT NULL LIMIT 200`)).map((r) => r.category),
-      groups: await tx.query<{ id: string; name: string }>(`SELECT id, name FROM assignment_group ORDER BY name LIMIT 100`),
+      categories: (await tx.query<{ category: string }>(`SELECT DISTINCT category FROM ticket WHERE tenant_id = current_setting('app.tenant_id')::uuid AND category IS NOT NULL LIMIT 200`)).map((r) => r.category),
+      groups: await tx.query<{ id: string; name: string }>(`SELECT id, name FROM assignment_group WHERE tenant_id = current_setting('app.tenant_id')::uuid ORDER BY name LIMIT 100`),
     }));
     if (categories.length === 0 || groups.length === 0) return null;
 
@@ -280,7 +281,7 @@ const CLUSTER_SQL = `
 WITH me AS (SELECT id, embedding FROM ticket WHERE id = $1),
 lookalike AS (
   SELECT t.id FROM ticket t, me
-   WHERE t.type = 'incident' AND t.id <> me.id AND NOT t.is_major
+   WHERE t.tenant_id = current_setting('app.tenant_id')::uuid AND t.type = 'incident' AND t.id <> me.id AND NOT t.is_major
      AND t.status NOT IN ('resolved', 'closed', 'cancelled')
      AND t.created_at >= now() - make_interval(mins => $2)
      AND t.embedding IS NOT NULL
@@ -291,7 +292,7 @@ same_ci AS (
     FROM ticket_ci mine
     JOIN ticket_ci other ON other.ci_id = mine.ci_id AND other.ticket_id <> mine.ticket_id
     JOIN ticket t ON t.id = other.ticket_id
-   WHERE mine.ticket_id = $1 AND t.type = 'incident' AND NOT t.is_major
+   WHERE mine.tenant_id = current_setting('app.tenant_id')::uuid AND mine.ticket_id = $1 AND t.type = 'incident' AND NOT t.is_major
      AND t.status NOT IN ('resolved', 'closed', 'cancelled')
      AND t.created_at >= now() - make_interval(mins => $2)
 )
@@ -347,7 +348,7 @@ export class IncidentClusterService {
       const groupId = mostCommon(members.map((m) => m.groupId));
 
       // Raised in the name of the tenant's service account, not whichever user happened to report last.
-      const [system] = await tx.query<{ id: string }>(`SELECT id FROM app_user WHERE attributes ->> 'kind' = 'system' LIMIT 1`);
+      const [system] = await tx.query<{ id: string }>(`SELECT id FROM app_user WHERE tenant_id = current_setting('app.tenant_id')::uuid AND attributes ->> 'kind' = 'system' LIMIT 1`);
       const requesterId = system?.id ?? self.requester_id;
 
       const [parent] = await tx.query<{ id: string }>(

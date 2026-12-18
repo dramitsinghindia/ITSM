@@ -52,6 +52,9 @@ export interface DeflectionOptions {
   rrfK: number;
 }
 
+/** Staff may be offered internal articles; end users only public ones. */
+const STAFF_ROLES = ['tier1_agent', 'tier2_specialist', 'change_manager', 'tenant_admin', 'agent', 'group_manager'];
+
 const DEFAULTS: DeflectionOptions = { minQueryLength: 12, candidates: 40, limit: 3, minSimilarity: 0.72, rrfK: 60 };
 
 export const toVectorLiteral = (v: number[]): string => `[${v.map((x) => Number(x).toFixed(6)).join(',')}]`;
@@ -61,7 +64,8 @@ WITH vec AS (
   SELECT c.article_id, c.content, 1 - (c.embedding <=> $1::vector) AS similarity
     FROM kb_chunk c
     JOIN kb_article a ON a.tenant_id = c.tenant_id AND a.id = c.article_id
-   WHERE a.status = 'published' AND c.version = a.current_version
+   WHERE c.tenant_id = current_setting('app.tenant_id')::uuid AND a.status = 'published' AND c.version = a.current_version
+     AND (a.visibility = 'public' OR $7::boolean)
    ORDER BY c.embedding <=> $1::vector
    LIMIT $3
 ), vec_ranked AS (
@@ -71,7 +75,8 @@ WITH vec AS (
     FROM kb_chunk c
     JOIN kb_article a ON a.tenant_id = c.tenant_id AND a.id = c.article_id
    CROSS JOIN websearch_to_tsquery('english', $2) AS q(query)
-   WHERE a.status = 'published' AND c.version = a.current_version AND c.tsv @@ q.query
+   WHERE c.tenant_id = current_setting('app.tenant_id')::uuid AND a.status = 'published' AND c.version = a.current_version AND c.tsv @@ q.query
+     AND (a.visibility = 'public' OR $7::boolean)
    ORDER BY rank DESC
    LIMIT $3
 ), lex_ranked AS (
@@ -91,7 +96,7 @@ WITH vec AS (
 SELECT f.article_id AS "articleId", a.title, left(f.snippet, 280) AS snippet,
        f.similarity::float8 AS similarity, f.score::float8 AS score
   FROM fused f
-  JOIN kb_article a ON a.id = f.article_id
+  JOIN kb_article a ON a.tenant_id = current_setting('app.tenant_id')::uuid AND a.id = f.article_id
  WHERE f.similarity >= $5 OR f.similarity IS NULL
  ORDER BY f.score DESC
  LIMIT $6`;
@@ -134,6 +139,7 @@ export class DeflectionService {
         this.opts.rrfK,
         this.opts.minSimilarity,
         this.opts.limit,
+        caller.roles.some((r) => STAFF_ROLES.includes(r)),
       ]);
       if (suggestions.length === 0) return { eventId: null, suggestions };
 
@@ -176,7 +182,7 @@ export class DeflectionService {
                 clicked_article_id = COALESCE($4, clicked_article_id),
                 ticket_id = COALESCE($5, ticket_id),
                 resolved_at = CASE WHEN $3 IN ('solved', 'ticket_created') THEN now() ELSE resolved_at END
-          WHERE session_id = $1 AND user_id = $2
+          WHERE tenant_id = current_setting('app.tenant_id')::uuid AND session_id = $1 AND user_id = $2
             AND array_position(ARRAY['shown','viewed','solved','ticket_created'], outcome)
               < array_position(ARRAY['shown','viewed','solved','ticket_created'], $3::text)
             AND outcome NOT IN ('solved', 'ticket_created')`,

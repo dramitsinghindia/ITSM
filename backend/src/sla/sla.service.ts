@@ -188,6 +188,43 @@ export function timersFor(sla: SlaInstance, cal: BusinessCalendar, warnThreshold
   return timers;
 }
 
+/** What the agent workspace shows for one clock. All instants are ISO-8601 UTC. */
+export interface SlaView {
+  metric: SlaMetric;
+  state: SlaState;
+  breached: boolean;
+  dueAt: string | null;
+  warnAt: { 75: string | null; 90: string | null };
+  remainingMs: number;
+}
+
+const iso = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString());
+
+export function toView(sla: SlaInstance, cal: BusinessCalendar, now: number): SlaView {
+  const elapsed = elapsedAt(sla, cal, now);
+  const warnAt = (threshold: number): string | null => {
+    if (sla.state !== 'running' || sla.segmentStartedAt === null) return null;
+    const at = (sla.targetMs * threshold) / 100;
+    if (at <= sla.elapsedMs) return null;
+    return iso(addBusinessMs(cal, sla.segmentStartedAt, at - sla.elapsedMs));
+  };
+  return {
+    metric: sla.metric,
+    state: sla.state,
+    breached: sla.breached || sla.state === 'breached',
+    dueAt: iso(sla.dueAt),
+    warnAt: { 75: warnAt(75), 90: warnAt(90) },
+    remainingMs: Math.max(0, Math.round(sla.targetMs - elapsed)),
+  };
+}
+
+/** The one clock a ticket card shows: an open response clock first, then resolution. */
+export function primaryClock(instances: SlaInstance[]): SlaInstance | null {
+  const open = instances.filter((s) => s.state === 'running' || s.state === 'paused');
+  const byMetric = (list: SlaInstance[]) => list.find((s) => s.metric === 'response') ?? list[0] ?? null;
+  return byMetric(open) ?? instances.find((s) => s.metric === 'resolution') ?? instances[0] ?? null;
+}
+
 // -------------------------------------------------------------- service ----
 
 interface SlaRow {
@@ -436,10 +473,35 @@ export class SlaService {
     }
   }
 
+  /** SLA badge data for a set of tickets, read inside the caller's transaction. */
+  async viewsForTickets(tx: Tx, ticketIds: string[]): Promise<Map<string, SlaView>> {
+    const views = new Map<string, SlaView>();
+    if (ticketIds.length === 0) return views;
+    const rows = await tx.query<SlaRow>(`${SELECT_SLA} WHERE s.ticket_id = ANY($1::uuid[]) AND s.tenant_id = current_setting('app.tenant_id')::uuid`, [ticketIds]);
+    const byTicket = new Map<string, SlaInstance[]>();
+    for (const row of rows) {
+      const sla = fromRow(row);
+      byTicket.set(sla.ticketId, [...(byTicket.get(sla.ticketId) ?? []), sla]);
+    }
+    const calendars = new Map<string, BusinessCalendar>();
+    const now = this.now();
+    for (const [ticketId, instances] of byTicket) {
+      const sla = primaryClock(instances);
+      if (!sla) continue;
+      let cal = calendars.get(sla.calendarId);
+      if (!cal) {
+        cal = await this.calendars.get(tx, sla.calendarId);
+        calendars.set(sla.calendarId, cal);
+      }
+      views.set(ticketId, toView(sla, cal, now));
+    }
+    return views;
+  }
+
   /** Get all SLA instances for a ticket. */
   async getInstances(tenantId: string, ticketId: string): Promise<SlaInstance[]> {
     return this.db.withTenant(tenantId, async (tx) => {
-      const rows = await tx.query<SlaRow>(`${SELECT_SLA} WHERE s.ticket_id = $1`, [ticketId]);
+      const rows = await tx.query<SlaRow>(`${SELECT_SLA} WHERE s.ticket_id = $1 AND s.tenant_id = current_setting('app.tenant_id')::uuid ORDER BY s.metric`, [ticketId]);
       return rows.map(fromRow);
     });
   }
@@ -447,11 +509,12 @@ export class SlaService {
   /** Pause a specific SLA instance (used by controller). */
   async pauseClock(tenantId: string, instanceId: string, reason: 'pending_customer' | 'pending_vendor'): Promise<void> {
     await this.db.withTenant(tenantId, async (tx) => {
-      const [row] = await tx.query<SlaRow>(`${SELECT_SLA} WHERE s.id = $1 FOR UPDATE OF s`, [instanceId]);
+      const [row] = await tx.query<SlaRow>(`${SELECT_SLA} WHERE s.id = $1 AND s.tenant_id = current_setting('app.tenant_id')::uuid FOR UPDATE OF s`, [instanceId]);
       if (!row) return;
       const sla = fromRow(row);
       const cal = await this.calendars.get(tx, sla.calendarId);
       const after = pauseClock(sla, cal, this.now());
+      if (after === sla) return;
       await this.save(tx, after);
       await this.emit(tx, after, 'sla.paused', { reason, from: sla.state });
       await this.schedule(after, cal, row.warn_thresholds);
@@ -461,11 +524,12 @@ export class SlaService {
   /** Resume a specific SLA instance (used by controller). */
   async resumeClock(tenantId: string, instanceId: string): Promise<void> {
     await this.db.withTenant(tenantId, async (tx) => {
-      const [row] = await tx.query<SlaRow>(`${SELECT_SLA} WHERE s.id = $1 FOR UPDATE OF s`, [instanceId]);
+      const [row] = await tx.query<SlaRow>(`${SELECT_SLA} WHERE s.id = $1 AND s.tenant_id = current_setting('app.tenant_id')::uuid FOR UPDATE OF s`, [instanceId]);
       if (!row) return;
       const sla = fromRow(row);
       const cal = await this.calendars.get(tx, sla.calendarId);
       const after = resumeClock(sla, cal, this.now());
+      if (after === sla) return;
       await this.save(tx, after);
       await this.emit(tx, after, 'sla.resumed', { from: sla.state });
       await this.schedule(after, cal, row.warn_thresholds);
@@ -476,7 +540,7 @@ export class SlaService {
   async listPolicies(tenantId: string): Promise<SlaPolicy[]> {
     return this.db.withTenant(tenantId, async (tx) => {
       const rows = await tx.query<SlaPolicy>(
-        `SELECT id, calendar_id AS "calendarId", metric, target_minutes AS "targetMinutes", warn_thresholds AS "warnThresholds" FROM sla_policy ORDER BY id`,
+        `SELECT id, calendar_id AS "calendarId", metric, target_minutes AS "targetMinutes", warn_thresholds AS "warnThresholds" FROM sla_policy WHERE tenant_id = current_setting('app.tenant_id')::uuid AND active ORDER BY ticket_type, metric, sort_order`,
       );
       return rows;
     });

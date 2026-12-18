@@ -18,7 +18,7 @@ export class TicketsProcessor extends WorkerHost {
     }
   }
 
-  private async handleSlaSweep(job: Job) {
+  private async handleSlaSweep(_job: Job) {
     console.log('Running SLA sweep...');
     return { success: true };
   }

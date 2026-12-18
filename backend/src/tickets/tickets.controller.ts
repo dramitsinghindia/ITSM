@@ -1,76 +1,110 @@
-import { Controller, Get, Post, Param, Body, Query, Res, Req, UseGuards } from '@nestjs/common';
-import { Response, Request } from 'express';
-import { TicketsService, TicketStatus } from './tickets.service';
+import { Controller, Get, Post, Param, Body, Query, Res, UseGuards, ParseUUIDPipe } from '@nestjs/common';
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { SkipThrottle } from '@nestjs/throttler';
+import { Response } from 'express';
+import { IsBoolean, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, MaxLength, Min } from 'class-validator';
+import { TicketsService, TicketStatus, Actor, VALID_TRANSITIONS } from './tickets.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { PermissionsGuard } from '../auth/guards/permissions.guard';
+import { Permissions } from '../auth/decorators/permissions.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { User } from '../auth/auth.service';
 
-@UseGuards(JwtAuthGuard)
-@Controller()
+const STATUSES = Object.keys(VALID_TRANSITIONS);
+
+class CommentDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(20000)
+  body!: string;
+
+  @IsOptional()
+  @IsBoolean()
+  internal?: boolean;
+}
+
+class TransitionDto {
+  @IsIn(STATUSES)
+  to!: TicketStatus;
+
+  @IsInt()
+  @Min(1)
+  version!: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(20000)
+  note?: string;
+}
+
+class AcceptTriageDto {
+  @IsInt()
+  @Min(1)
+  version!: number;
+}
+
+const actorOf = (user: User): Actor => ({ id: user.id, tenantId: user.tenantId, roles: user.roles });
+
+@ApiTags('tickets')
+@ApiBearerAuth()
+@UseGuards(JwtAuthGuard, PermissionsGuard)
+@Controller('tickets')
 export class TicketsController {
   constructor(private readonly ticketsService: TicketsService) {}
 
-  @Get('tickets')
-  async listQueue(
-    @Query('queue') queue: string,
-    @Query('open') open: string,
-    @CurrentUser() user: User
-  ) {
-    const openOnly = open !== 'false';
-    return this.ticketsService.listQueue(queue || 'my-groups', user.id, openOnly);
+  @Get()
+  @Permissions('tickets:read')
+  async listQueue(@Query('queue') queue: string, @Query('open') open: string, @CurrentUser() user: User) {
+    return this.ticketsService.listQueue(actorOf(user), queue || 'my-groups', open !== 'false');
   }
 
-  @Get('tickets/stream')
-  async streamTickets(
-    @Query('queue') queue: string,
-    @Res() res: Response,
-    @CurrentUser() user: User
-  ) {
+  /**
+   * Server-sent events for the workspace. Currently a heartbeat channel; the
+   * client reloads the queue itself. Registered before ':id' so it is not
+   * mistaken for a ticket id.
+   */
+  @Get('stream')
+  @SkipThrottle()
+  @Permissions('tickets:read')
+  streamTickets(@Query('queue') queue: string, @Res() res: Response) {
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders();
 
-    res.write(`event: connected\ndata: ${JSON.stringify({ queue })}\n\n`);
-
-    const interval = setInterval(() => {
-      res.write(`:keepalive\n\n`);
-    }, 15000);
-
-    res.on('close', () => {
-      clearInterval(interval);
-    });
+    res.write(`event: connected\ndata: ${JSON.stringify({ queue: queue || 'my-groups' })}\n\n`);
+    const interval = setInterval(() => res.write(`:keepalive\n\n`), 15000);
+    res.on('close', () => clearInterval(interval));
   }
 
-  @Get('tickets/:id/activity')
-  async getActivity(@Param('id') id: string) {
-    return this.ticketsService.getActivity(id);
+  @Get(':id')
+  @Permissions('tickets:read')
+  async getTicket(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: User) {
+    return this.ticketsService.getTicket(actorOf(user), id);
   }
 
-  @Post('tickets/:id/comments')
-  async addComment(
-    @Param('id') id: string,
-    @Body() body: { body: string; internal: boolean },
-    @CurrentUser() user: User
-  ) {
-    return this.ticketsService.addComment(id, body.body, body.internal, user.id);
+  @Get(':id/activity')
+  @Permissions('tickets:read')
+  async getActivity(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: User) {
+    return this.ticketsService.getActivity(actorOf(user), id);
   }
 
-  @Post('tickets/:id/transition')
-  async transition(
-    @Param('id') id: string,
-    @Body() body: { to: TicketStatus; version: number; note?: string },
-    @CurrentUser() user: User
-  ) {
-    return this.ticketsService.transition(id, body.to, body.version, body.note, user.id);
+  @Post(':id/comments')
+  @Permissions('tickets:read')
+  async addComment(@Param('id', ParseUUIDPipe) id: string, @Body() body: CommentDto, @CurrentUser() user: User) {
+    return this.ticketsService.addComment(actorOf(user), id, body.body, body.internal ?? false);
   }
 
-  @Post('tickets/:id/triage/accept')
-  async acceptTriage(
-    @Param('id') id: string,
-    @Body() body: { version: number },
-    @CurrentUser() user: User
-  ) {
-    return this.ticketsService.acceptTriage(id, body.version, user.id);
+  @Post(':id/transition')
+  @Permissions('tickets:transition')
+  async transition(@Param('id', ParseUUIDPipe) id: string, @Body() body: TransitionDto, @CurrentUser() user: User) {
+    return this.ticketsService.transition(actorOf(user), id, body.to, body.version, body.note);
+  }
+
+  @Post(':id/triage/accept')
+  @Permissions('tickets:write')
+  async acceptTriage(@Param('id', ParseUUIDPipe) id: string, @Body() body: AcceptTriageDto, @CurrentUser() user: User) {
+    return this.ticketsService.acceptTriage(actorOf(user), id, body.version);
   }
 }

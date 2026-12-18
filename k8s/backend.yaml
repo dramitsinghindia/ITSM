@@ -33,6 +33,7 @@ spec:
       annotations:
         prometheus.io/scrape: "true"
         prometheus.io/port: "4000"
+        prometheus.io/path: "/api/metrics"
     spec:
       containers:
         - name: backend
@@ -99,19 +100,19 @@ spec:
               cpu: "1000m"
           livenessProbe:
             httpGet:
-              path: /health/live
+              path: /api/health/live
               port: 4000
             initialDelaySeconds: 30
             periodSeconds: 10
           readinessProbe:
             httpGet:
-              path: /health/ready
+              path: /api/health/ready
               port: 4000
             initialDelaySeconds: 5
             periodSeconds: 10
           startupProbe:
             httpGet:
-              path: /health/startup
+              path: /api/health/startup
               port: 4000
             initialDelaySeconds: 10
             periodSeconds: 5

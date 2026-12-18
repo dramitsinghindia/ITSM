@@ -1,27 +1,49 @@
-import { Controller, Get, Post, Param, Body, Query } from '@nestjs/common';
+import { Controller, Get, Post, Param, Body, UseGuards, ParseUUIDPipe, HttpCode, HttpStatus } from '@nestjs/common';
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { IsIn } from 'class-validator';
 import { SlaService } from './sla.service';
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { PermissionsGuard } from '../auth/guards/permissions.guard';
+import { Permissions } from '../auth/decorators/permissions.decorator';
+import { CurrentUser } from '../auth/decorators/current-user.decorator';
+import { User } from '../auth/auth.service';
 
+class PauseDto {
+  @IsIn(['pending_customer', 'pending_vendor'])
+  reason!: 'pending_customer' | 'pending_vendor';
+}
+
+/** The tenant always comes from the caller's token, never from the request. */
+@ApiTags('sla')
+@ApiBearerAuth()
+@UseGuards(JwtAuthGuard, PermissionsGuard)
 @Controller('sla')
 export class SlaController {
   constructor(private readonly slaService: SlaService) {}
 
   @Get('instances/:ticketId')
-  async getInstances(@Param('ticketId') ticketId: string, @Query('tenantId') tenantId: string) {
-    return this.slaService.getInstances(tenantId, ticketId);
+  @Permissions('sla:read')
+  async getInstances(@Param('ticketId', ParseUUIDPipe) ticketId: string, @CurrentUser() user: User) {
+    return this.slaService.getInstances(user.tenantId, ticketId);
   }
 
   @Post('instances/:id/pause')
-  async pause(@Param('id') id: string, @Body() body: { reason: 'pending_customer' | 'pending_vendor'; tenantId: string }) {
-    return this.slaService.pauseClock(body.tenantId, id, body.reason);
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @Permissions('sla:write')
+  async pause(@Param('id', ParseUUIDPipe) id: string, @Body() body: PauseDto, @CurrentUser() user: User) {
+    await this.slaService.pauseClock(user.tenantId, id, body.reason);
   }
 
   @Post('instances/:id/resume')
-  async resume(@Param('id') id: string, @Body() body: { tenantId: string }) {
-    return this.slaService.resumeClock(body.tenantId, id);
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @Permissions('sla:write')
+  async resume(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: User) {
+    await this.slaService.resumeClock(user.tenantId, id);
   }
 
   @Get('policies')
-  async listPolicies(@Query('tenantId') tenantId: string) {
-    return this.slaService.listPolicies(tenantId);
+  @Permissions('sla:read')
+  async listPolicies(@CurrentUser() user: User) {
+    return this.slaService.listPolicies(user.tenantId);
   }
 }

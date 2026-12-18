@@ -2,7 +2,7 @@ import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { ConfigService } from '@nestjs/config';
-import { AuthService, TokenPayload } from '../auth.service';
+import { AuthService, TokenPayload, User } from '../auth.service';
 import { LoggerService } from '../../common/logging/logger.service';
 
 @Injectable()
@@ -16,7 +16,9 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
     super({
       jwtFromRequest: ExtractJwt.fromExtractors([
         ExtractJwt.fromAuthHeaderAsBearerToken(),
-        (req) => req?.cookies?.accessToken,
+        (req) => req?.cookies?.accessToken ?? null,
+        // EventSource cannot send headers, so the SSE stream passes the token in the query string.
+        (req) => (req?.path?.endsWith('/tickets/stream') ? (req.query?.access_token as string) ?? null : null),
       ]),
       ignoreExpiration: false,
       secretOrKey: config.get('JWT_SECRET') || 'dev-secret-change-in-production',
@@ -24,21 +26,16 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
     this.logger = new LoggerService(JwtStrategy.name);
   }
 
-  async validate(payload: TokenPayload) {
+  async validate(payload: TokenPayload): Promise<User> {
     if (payload.type !== 'access') {
       throw new UnauthorizedException('Invalid token type');
     }
 
-    const user = await this.authService.getUserById(payload.sub);
+    const user = await this.authService.getUserById(payload.sub, payload.tenantId);
     if (!user) {
       this.logger.warn('JWT validation failed: user not found', { userId: payload.sub });
       throw new UnauthorizedException('User not found');
     }
-
-    // Attach tenant context for RLS
-    return {
-      ...user,
-      tenantId: payload.tenantId,
-    };
+    return user;
   }
 }

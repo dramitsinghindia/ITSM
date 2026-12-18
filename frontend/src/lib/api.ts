@@ -17,13 +17,38 @@ export class ApiError extends Error {
 }
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || '/api';
+const STORAGE_KEY = 'itsm.auth';
 
 let accessToken: string | null = null;
 let refreshToken: string | null = null;
+let refreshing: Promise<AuthTokens> | null = null;
+
+// Restore the session so a page reload does not log the user out.
+if (typeof window !== 'undefined') {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? 'null') as { at: string; rt: string } | null;
+    if (saved?.at && saved?.rt) {
+      accessToken = saved.at;
+      refreshToken = saved.rt;
+    }
+  } catch {
+    // Corrupt storage: start signed out.
+  }
+}
+
+function persist() {
+  if (typeof window === 'undefined') return;
+  if (accessToken && refreshToken) {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ at: accessToken, rt: refreshToken }));
+  } else {
+    window.localStorage.removeItem(STORAGE_KEY);
+  }
+}
 
 export function setTokens(at: string, rt: string) {
   accessToken = at;
   refreshToken = rt;
+  persist();
 }
 
 export function getAccessToken(): string | null {
@@ -37,17 +62,21 @@ export function getRefreshToken(): string | null {
 export function clearTokens() {
   accessToken = null;
   refreshToken = null;
+  persist();
 }
 
-async function request<T>(
-  path: string,
-  init?: RequestInit,
-  options?: { skipAuth?: boolean }
-): Promise<T> {
-  const extraHeaders = init?.headers as Record<string, string> | undefined;
+/** Unwrap the backend ResponseInterceptor envelope: { success, ..., data: <payload> }. */
+function unwrap<T>(json: unknown): T {
+  if (json && typeof json === 'object' && 'success' in json && 'data' in json) {
+    return (json as { data: T }).data;
+  }
+  return json as T;
+}
+
+async function request<T>(path: string, init?: RequestInit, options?: { skipAuth?: boolean; retried?: boolean }): Promise<T> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
-    ...extraHeaders,
+    ...(init?.headers as Record<string, string> | undefined),
   };
 
   if (!options?.skipAuth && accessToken) {
@@ -60,42 +89,45 @@ async function request<T>(
     headers,
   });
 
-  // Auto-refresh on 401
-  if (res.status === 401 && refreshToken && !path.includes('/auth/refresh')) {
+  // Auto-refresh once on 401
+  if (res.status === 401 && refreshToken && !options?.retried && !path.startsWith('/auth/')) {
     try {
       const refreshed = await refreshAccessToken();
-      accessToken = refreshed.accessToken;
-      refreshToken = refreshed.refreshToken;
-      headers['Authorization'] = `Bearer ${accessToken}`;
-      return request<T>(path, init, options);
+      setTokens(refreshed.accessToken, refreshed.refreshToken);
     } catch {
       clearTokens();
       throw new ApiError(401, 'Session expired. Please log in again.');
     }
+    return request<T>(path, init, { ...options, retried: true });
   }
 
   if (!res.ok) {
-    const body = (await res.json().catch(() => null)) as { message?: string } | null;
-    throw new ApiError(res.status, body?.message ?? `Request failed (${res.status})`);
+    const body = (await res.json().catch(() => null)) as { message?: string | string[] } | null;
+    const message = Array.isArray(body?.message) ? body!.message.join('; ') : body?.message;
+    throw new ApiError(res.status, message ?? `Request failed (${res.status})`);
   }
 
   if (res.status === 204) return undefined as T;
-
-  const json = await res.json();
-  // Unwrap ResponseInterceptor wrapper: { success, timestamp, correlationId, path, method, data: <payload> }
-  return (json?.data ?? json) as T;
+  return unwrap<T>(await res.json());
 }
 
-async function refreshAccessToken(): Promise<AuthTokens> {
-  const res = await fetch(`${API_BASE}/api/auth/refresh`, {
-    method: 'POST',
-    credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ refreshToken }),
-  });
-  if (!res.ok) throw new Error('Refresh failed');
-  const data = await res.json();
-  return data.data as AuthTokens;
+/** Concurrent 401s share one refresh, so a rotated refresh token is never replayed. */
+function refreshAccessToken(): Promise<AuthTokens> {
+  if (!refreshing) {
+    refreshing = (async () => {
+      const res = await fetch(`${API_BASE}/auth/refresh`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refreshToken }),
+      });
+      if (!res.ok) throw new ApiError(res.status, 'Refresh failed');
+      return unwrap<AuthTokens>(await res.json());
+    })().finally(() => {
+      refreshing = null;
+    });
+  }
+  return refreshing;
 }
 
 // ========== Auth ==========
@@ -105,18 +137,18 @@ export const authApi = {
     request<AuthTokens>('/auth/login', {
       method: 'POST',
       body: JSON.stringify(credentials),
-    }),
+    }, { skipAuth: true }),
 
   oidcLogin: (payload: OidcLoginPayload) =>
     request<AuthTokens>('/auth/login/oidc', {
       method: 'POST',
       body: JSON.stringify(payload),
-    }),
+    }, { skipAuth: true }),
 
-  refresh: () => request<AuthTokens>('/auth/refresh', { method: 'POST' }),
+  refresh: () => refreshAccessToken(),
 
   logout: () =>
-    request<{ message: string }>('/auth/logout', { method: 'POST' }),
+    request<{ message: string }>('/auth/logout', { method: 'POST', body: JSON.stringify({ refreshToken }) }),
 
   logoutAll: () =>
     request<{ message: string }>('/auth/logout/all', { method: 'POST' }),
@@ -131,15 +163,15 @@ function mapTicket(raw: any): Ticket {
     id: raw.id,
     number: raw.number,
     title: raw.title,
-    description: raw.description,
+    description: raw.description ?? '',
     status: raw.status,
     priority: raw.priority,
     category: raw.category_name ?? raw.category ?? null,
     isMajor: raw.is_major ?? false,
     childCount: raw.child_count ?? 0,
-    requester: { id: raw.requester_id, name: raw.requester_name },
-    assignee: raw.assignee_id ? { id: raw.assignee_id, name: raw.assignee_name } : null,
-    assignmentGroup: raw.assignment_group_id ? { id: raw.assignment_group_id, name: raw.assignment_group_name } : null,
+    requester: { id: raw.requester_id, name: raw.requester_name ?? 'Unknown' },
+    assignee: raw.assignee_id ? { id: raw.assignee_id, name: raw.assignee_name ?? 'Unknown' } : null,
+    assignmentGroup: raw.assignment_group_id ? { id: raw.assignment_group_id, name: raw.assignment_group_name ?? 'Unknown' } : null,
     sla: raw.sla ?? null,
     aiTriage: raw.ai_triage ?? null,
     version: raw.version,
@@ -152,16 +184,15 @@ export const ticketsApi = {
   listQueue: (queue: string) =>
     request<any[]>(`/tickets?queue=${encodeURIComponent(queue)}&open=true`).then((rows) => rows.map(mapTicket)),
 
-  get: (ticketId: string) =>
-    request<any>(`/tickets/${ticketId}`).then(mapTicket),
+  get: (ticketId: string) => request<any>(`/tickets/${ticketId}`).then(mapTicket),
 
   activity: (ticketId: string) => request<Activity[]>(`/tickets/${ticketId}/activity`),
 
   transition: (ticketId: string, to: TicketStatus, version: number, note?: string) =>
-    request<Ticket>(`/tickets/${ticketId}/transition`, {
+    request<any>(`/tickets/${ticketId}/transition`, {
       method: 'POST',
       body: JSON.stringify({ to, version, note }),
-    }),
+    }).then(mapTicket),
 
   comment: (ticketId: string, body: string, internal: boolean) =>
     request<Activity>(`/tickets/${ticketId}/comments`, {
@@ -170,13 +201,16 @@ export const ticketsApi = {
     }),
 
   acceptTriage: (ticketId: string, version: number) =>
-    request<Ticket>(`/tickets/${ticketId}/triage/accept`, {
+    request<any>(`/tickets/${ticketId}/triage/accept`, {
       method: 'POST',
       body: JSON.stringify({ version }),
-    }),
+    }).then(mapTicket),
 
-  slaInstances: (ticketId: string) =>
-    request<any>(`/sla/instances/${ticketId}`),
+  slaInstances: (ticketId: string) => request<any>(`/sla/instances/${ticketId}`),
+
+  /** EventSource cannot set headers, so the access token goes in the query string. */
+  streamUrl: (queue: string) =>
+    `${API_BASE}/tickets/stream?queue=${encodeURIComponent(queue)}&access_token=${encodeURIComponent(accessToken ?? '')}`,
 };
 
 // ========== Notifications ==========
@@ -194,9 +228,9 @@ export const notificationsApi = {
 export const tenantsApi = {
   list: () => request<Tenant[]>(`/admin/tenants`),
   get: (id: string) => request<Tenant>(`/admin/tenants/${id}`),
-  create: (body: { name: string; domain: string; settings?: Record<string, unknown> }) =>
+  create: (body: { name: string; slug: string; settings?: Record<string, unknown> }) =>
     request<Tenant>('/admin/tenants', { method: 'POST', body: JSON.stringify(body) }),
-  update: (id: string, body: Partial<Tenant>) =>
+  update: (id: string, body: Partial<Pick<Tenant, 'name' | 'slug' | 'settings'>>) =>
     request<Tenant>(`/admin/tenants/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
   delete: (id: string) => request<void>(`/admin/tenants/${id}`, { method: 'DELETE' }),
 };

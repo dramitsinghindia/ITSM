@@ -1,68 +1,69 @@
 -- =============================================================================
 -- ITSM Platform: Seed Data
--- Run after schema.sql to populate a demo tenant with sample data
+-- Run after schema.sql and schema-enterprise-additions.sql.
+-- Populates a demo tenant. Idempotent: every insert is ON CONFLICT DO NOTHING.
+--
+-- Demo logins (all users share one password, change it outside local dev):
+--   admin@acme.com    tenant_admin       password: Password123!
+--   agent1@acme.com   tier1_agent        password: Password123!
+--   agent2@acme.com   tier2_specialist   password: Password123!
+--   manager@acme.com  change_manager     password: Password123!
+--   user1@acme.com    end_user           password: Password123!
+--   user2@acme.com    end_user           password: Password123!
 -- =============================================================================
 
--- Insert a demo tenant
+-- Tenant ---------------------------------------------------------------------
 INSERT INTO tenant (id, slug, name, settings) VALUES
   ('00000000-0000-0000-0000-000000000001', 'acme', 'Acme Corporation', '{}')
-ON CONFLICT (id) DO NOTHING;
-
--- Insert a 24x7 business calendar
-INSERT INTO business_calendar (id, tenant_id, name, timezone, week, holidays) VALUES
-  ('cal-24x7', '00000000-0000-0000-0000-000000000001', '24x7', 'UTC',
-   '{"0": [{"start": "00:00", "end": "24:00"}], "1": [{"start": "00:00", "end": "24:00"}], "2": [{"start": "00:00", "end": "24:00"}], "3": [{"start": "00:00", "end": "24:00"}], "4": [{"start": "00:00", "end": "24:00"}], "5": [{"start": "00:00", "end": "24:00"}], "6": [{"start": "00:00", "end": "24:00"}]}'::jsonb,
-   '{}')
-ON CONFLICT (id) DO NOTHING;
-
--- Insert a business hours calendar (Mon-Fri 9-17 UTC)
-INSERT INTO business_calendar (id, tenant_id, name, timezone, week, holidays) VALUES
-  ('cal-business', '00000000-0000-0000-0000-000000000001', 'Business Hours', 'UTC',
-   '{"1": [{"start": "09:00", "end": "17:00"}], "2": [{"start": "09:00", "end": "17:00"}], "3": [{"start": "09:00", "end": "17:00"}], "4": [{"start": "09:00", "end": "17:00"}], "5": [{"start": "09:00", "end": "17:00"}]}'::jsonb,
-   '{"2024-12-25", "2025-01-01"}')
-ON CONFLICT (id) DO NOTHING;
-
--- Insert demo users
-INSERT INTO app_user (id, tenant_id, email, name, avatar_url, roles, settings) VALUES
-  ('11111111-1111-1111-1111-111111111111', '00000000-0000-0000-0000-000000000001', 'admin@acme.com', 'Admin User', NULL, ARRAY['tenant_admin'], '{}'),
-  ('22222222-2222-2222-2222-222222222222', '00000000-0000-0000-0000-000000000001', 'agent1@acme.com', 'Alice Agent', NULL, ARRAY['agent'], '{}'),
-  ('33333333-3333-3333-3333-333333333333', '00000000-0000-0000-0000-000000000001', 'agent2@acme.com', 'Bob Agent', NULL, ARRAY['agent'], '{}'),
-  ('44444444-4444-4444-4444-444444444444', '00000000-0000-0000-0000-000000000001', 'manager@acme.com', 'Carol Manager', NULL, ARRAY['group_manager'], '{}'),
-  ('55555555-5555-5555-5555-555555555555', '00000000-0000-0000-0000-000000000001', 'user1@acme.com', 'Dave User', NULL, ARRAY['end_user'], '{}'),
-  ('66666666-6666-6666-6666-666666666666', '00000000-0000-0000-0000-000000000001', 'user2@acme.com', 'Eve User', NULL, ARRAY['end_user'], '{}')
-ON CONFLICT (id) DO NOTHING;
-
--- Insert assignment groups
-INSERT INTO assignment_group (id, tenant_id, name, description, manager_id, settings) VALUES
-  ('grp-1', '00000000-0000-0000-0000-000000000001', 'Service Desk', 'First-line support', '44444444-4444-4444-4444-444444444444', '{}'),
-  ('grp-2', '00000000-0000-0000-0000-000000000001', 'Infrastructure', 'Servers, network, cloud', '44444444-4444-4444-4444-444444444444', '{}'),
-  ('grp-3', '00000000-0000-0000-0000-000000000001', 'Applications', 'Business applications support', '44444444-4444-4444-4444-444444444444', '{}')
-ON CONFLICT (id) DO NOTHING;
-
--- Insert group members
-INSERT INTO group_member (tenant_id, group_id, user_id) VALUES
-  ('00000000-0000-0000-0000-000000000001', 'grp-1', '22222222-2222-2222-2222-222222222222'),
-  ('00000000-0000-0000-0000-000000000001', 'grp-1', '33333333-3333-3333-3333-333333333333'),
-  ('00000000-0000-0000-0000-000000000001', 'grp-2', '22222222-2222-2222-2222-222222222222'),
-  ('00000000-0000-0000-0000-000000000001', 'grp-3', '33333333-3333-3333-3333-333333333333')
 ON CONFLICT DO NOTHING;
 
--- Insert catalog categories
-INSERT INTO catalog_category (id, tenant_id, name, description, icon, parent_id, is_active) VALUES
-  ('cat-1', '00000000-0000-0000-0000-000000000001', 'Hardware', 'Laptops, monitors, accessories', '💻', NULL, true),
-  ('cat-2', '00000000-0000-0000-0000-000000000001', 'Software', 'Licenses, access, installations', '📦', NULL, true),
-  ('cat-3', '00000000-0000-0000-0000-000000000001', 'Access', 'VPN, systems, permissions', '🔐', NULL, true)
-ON CONFLICT (id) DO NOTHING;
+-- Business calendars ---------------------------------------------------------
+INSERT INTO business_calendar (id, tenant_id, name, timezone, week) VALUES
+  ('c0000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000001', '24x7', 'UTC',
+   '{"0":[{"start":"00:00","end":"24:00"}],"1":[{"start":"00:00","end":"24:00"}],"2":[{"start":"00:00","end":"24:00"}],"3":[{"start":"00:00","end":"24:00"}],"4":[{"start":"00:00","end":"24:00"}],"5":[{"start":"00:00","end":"24:00"}],"6":[{"start":"00:00","end":"24:00"}]}'),
+  ('c0000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000001', 'Business Hours', 'UTC',
+   '{"1":[{"start":"09:00","end":"17:00"}],"2":[{"start":"09:00","end":"17:00"}],"3":[{"start":"09:00","end":"17:00"}],"4":[{"start":"09:00","end":"17:00"}],"5":[{"start":"09:00","end":"17:00"}]}')
+ON CONFLICT DO NOTHING;
 
--- Insert catalog items
-INSERT INTO catalog_item (id, tenant_id, category_id, name, description, workflow, sla_policy_id, is_active) VALUES
-  ('item-1', '00000000-0000-0000-0000-000000000001', 'cat-1', 'New Laptop Request', 'Request a new laptop for work', 'standard', NULL, true),
-  ('item-2', '00000000-0000-0000-0000-000000000001', 'cat-2', 'Software License', 'Request a software license', 'approval', NULL, true),
-  ('item-3', '00000000-0000-0000-0000-000000000001', 'cat-3', 'VPN Access', 'Request VPN access', 'standard', NULL, true)
-ON CONFLICT (id) DO NOTHING;
+INSERT INTO calendar_holiday (tenant_id, calendar_id, day, name) VALUES
+  ('00000000-0000-0000-0000-000000000001', 'c0000000-0000-0000-0000-000000000002', '2026-12-25', 'Christmas Day'),
+  ('00000000-0000-0000-0000-000000000001', 'c0000000-0000-0000-0000-000000000002', '2027-01-01', 'New Year''s Day')
+ON CONFLICT DO NOTHING;
 
--- Insert priority matrix
-INSERT INTO priority_matrix (tenant_id, urgency, impact, priority) VALUES
+-- Users (bcrypt hashes generated by pgcrypto; compatible with the bcrypt npm package)
+INSERT INTO app_user (id, tenant_id, email, display_name, roles, password_hash) VALUES
+  ('11111111-1111-1111-1111-111111111111', '00000000-0000-0000-0000-000000000001', 'admin@acme.com',   'Admin User',    '{tenant_admin}',     crypt('Password123!', gen_salt('bf', 10))),
+  ('22222222-2222-2222-2222-222222222222', '00000000-0000-0000-0000-000000000001', 'agent1@acme.com',  'Alice Agent',   '{tier1_agent}',      crypt('Password123!', gen_salt('bf', 10))),
+  ('33333333-3333-3333-3333-333333333333', '00000000-0000-0000-0000-000000000001', 'agent2@acme.com',  'Bob Agent',     '{tier2_specialist}', crypt('Password123!', gen_salt('bf', 10))),
+  ('44444444-4444-4444-4444-444444444444', '00000000-0000-0000-0000-000000000001', 'manager@acme.com', 'Carol Manager', '{change_manager}',   crypt('Password123!', gen_salt('bf', 10))),
+  ('55555555-5555-5555-5555-555555555555', '00000000-0000-0000-0000-000000000001', 'user1@acme.com',   'Dave User',     '{end_user}',         crypt('Password123!', gen_salt('bf', 10))),
+  ('66666666-6666-6666-6666-666666666666', '00000000-0000-0000-0000-000000000001', 'user2@acme.com',   'Eve User',      '{end_user}',         crypt('Password123!', gen_salt('bf', 10)))
+ON CONFLICT DO NOTHING;
+
+-- Assignment groups and membership -------------------------------------------
+INSERT INTO assignment_group (id, tenant_id, name, tier) VALUES
+  ('a0000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000001', 'Service Desk', 1),
+  ('a0000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000001', 'Infrastructure', 2),
+  ('a0000000-0000-0000-0000-000000000003', '00000000-0000-0000-0000-000000000001', 'Applications', 2)
+ON CONFLICT DO NOTHING;
+
+INSERT INTO group_member (tenant_id, group_id, user_id) VALUES
+  ('00000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000001', '22222222-2222-2222-2222-222222222222'),
+  ('00000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000001', '33333333-3333-3333-3333-333333333333'),
+  ('00000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000002', '22222222-2222-2222-2222-222222222222'),
+  ('00000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000003', '33333333-3333-3333-3333-333333333333'),
+  ('00000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000002', '44444444-4444-4444-4444-444444444444')
+ON CONFLICT DO NOTHING;
+
+-- Catalog categories ---------------------------------------------------------
+INSERT INTO catalog_category (id, tenant_id, name, sort_order) VALUES
+  ('b0000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000001', 'Hardware', 1),
+  ('b0000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000001', 'Software', 2),
+  ('b0000000-0000-0000-0000-000000000003', '00000000-0000-0000-0000-000000000001', 'Access', 3)
+ON CONFLICT DO NOTHING;
+
+-- Priority matrix (impact x urgency) -----------------------------------------
+INSERT INTO priority_matrix (tenant_id, impact, urgency, priority) VALUES
   ('00000000-0000-0000-0000-000000000001', 1, 1, 1),
   ('00000000-0000-0000-0000-000000000001', 1, 2, 2),
   ('00000000-0000-0000-0000-000000000001', 1, 3, 3),
@@ -72,87 +73,111 @@ INSERT INTO priority_matrix (tenant_id, urgency, impact, priority) VALUES
   ('00000000-0000-0000-0000-000000000001', 3, 1, 3),
   ('00000000-0000-0000-0000-000000000001', 3, 2, 4),
   ('00000000-0000-0000-0000-000000000001', 3, 3, 5)
-ON CONFLICT (tenant_id, urgency, impact) DO NOTHING;
-
--- Insert SLA policies
-INSERT INTO sla_policy (id, tenant_id, name, calendar_id, metric, target_minutes, warn_thresholds, conditions) VALUES
-  ('sla-1', '00000000-0000-0000-0000-000000000001', 'P1 Response - 24x7', 'cal-24x7', 'response', 30, ARRAY[75, 90], '{"priority": 1}'),
-  ('sla-2', '00000000-0000-0000-0000-000000000001', 'P1 Resolution - 24x7', 'cal-24x7', 'resolution', 240, ARRAY[75, 90], '{"priority": 1}'),
-  ('sla-3', '00000000-0000-0000-0000-000000000001', 'P2 Response - Business', 'cal-business', 'response', 120, ARRAY[75, 90], '{"priority": 2}'),
-  ('sla-4', '00000000-0000-0000-0000-000000000001', 'P2 Resolution - Business', 'cal-business', 'resolution', 480, ARRAY[75, 90], '{"priority": 2}'),
-  ('sla-5', '00000000-0000-0000-0000-000000000001', 'P3 Response - Business', 'cal-business', 'response', 480, ARRAY[75, 90], '{"priority": 3}'),
-  ('sla-6', '00000000-0000-0000-0000-000000000001', 'P3 Resolution - Business', 'cal-business', 'resolution', 1440, ARRAY[75, 90], '{"priority": 3}')
-ON CONFLICT (id) DO NOTHING;
-
--- Insert sample tickets
-INSERT INTO ticket (id, tenant_id, number, type, title, description, status, priority, category_id, is_major, child_count, requester_id, assignee_id, assignment_group_id, version) VALUES
-  ('tkt-1', '00000000-0000-0000-0000-000000000001', 'INC-000001', 'incident', 'Email server down', 'Users unable to send/receive emails since 09:00', 'in_progress', 1, 'cat-1', false, 0, '55555555-5555-5555-5555-555555555555', '22222222-2222-2222-2222-222222222222', 'grp-2', 1),
-  ('tkt-2', '00000000-0000-0000-0000-000000000001', 'INC-000002', 'incident', 'VPN connection fails', 'Cannot connect to corporate VPN from home', 'new', 2, 'cat-3', false, 0, '66666666-6666-6666-6666-666666666666', NULL, NULL, 1),
-  ('tkt-3', '00000000-0000-0000-0000-000000000001', 'REQ-000001', 'request', 'New laptop for new hire', 'Need MacBook Pro for John starting Monday', 'assigned', 3, 'cat-1', false, 0, '55555555-5555-5555-5555-555555555555', '33333333-3333-3333-3333-333333333333', 'grp-1', 1),
-  ('tkt-4', '00000000-0000-0000-0000-000000000001', 'INC-000003', 'incident', 'Printer not working', 'Floor 3 printer shows error code 0x800', 'pending_customer', 4, 'cat-1', false, 0, '66666666-6666-6666-6666-666666666666', '22222222-2222-2222-2222-222222222222', 'grp-1', 1),
-  ('tkt-5', '00000000-0000-0000-0000-000000000001', 'INC-000004', 'incident', 'Application crash', 'CRM app crashes on startup', 'resolved', 3, 'cat-2', false, 0, '55555555-5555-5555-5555-555555555555', '33333333-3333-3333-3333-333333333333', 'grp-3', 2)
-ON CONFLICT (id) DO NOTHING;
-
--- Insert SLA instances for tickets
-INSERT INTO sla_instance (id, tenant_id, ticket_id, policy_id, metric, calendar_id, state, target_ms, elapsed_ms, segment_started_at, due_at, breached, warned_thresholds, generation) VALUES
-  ('sla-1', '00000000-0000-0000-0000-000000000001', 'tkt-1', 'sla-1', 'response', 'cal-24x7', 'running', 1800000, 0, extract(epoch from now()) * 1000, extract(epoch from (now() + interval '30 minutes')) * 1000, false, '{}', 1),
-  ('sla-2', '00000000-0000-0000-0000-000000000001', 'tkt-1', 'sla-2', 'resolution', 'cal-24x7', 'running', 14400000, 0, extract(epoch from now()) * 1000, extract(epoch from (now() + interval '4 hours')) * 1000, false, '{}', 1),
-  ('sla-3', '00000000-0000-0000-0000-000000000001', 'tkt-2', 'sla-3', 'response', 'cal-business', 'running', 7200000, 0, extract(epoch from now()) * 1000, extract(epoch from (now() + interval '2 hours')) * 1000, false, '{}', 1),
-  ('sla-4', '00000000-0000-0000-0000-000000000001', 'tkt-3', 'sla-5', 'response', 'cal-business', 'running', 28800000, 0, extract(epoch from now()) * 1000, extract(epoch from (now() + interval '8 hours')) * 1000, false, '{}', 1)
-ON CONFLICT (id) DO NOTHING;
-
--- Insert ticket comments
-INSERT INTO ticket_comment (id, tenant_id, ticket_id, author_id, body, is_internal) VALUES
-  ('cmt-1', '00000000-0000-0000-0000-000000000001', 'tkt-1', '55555555-5555-5555-5555-555555555555', 'Email has been down since 9am. Multiple users affected.', false),
-  ('cmt-2', '00000000-0000-0000-0000-000000000001', 'tkt-1', '22222222-2222-2222-2222-222222222222', 'Investigating the mail server. Found disk space issue.', true),
-  ('cmt-3', '00000000-0000-0000-0000-000000000001', 'tkt-2', '66666666-6666-6666-6666-666666666666', 'Getting "connection timeout" error when trying to connect to VPN.', false),
-  ('cmt-4', '00000000-0000-0000-0000-000000000001', 'tkt-3', '55555555-5555-5555-5555-555555555555', 'New hire John starts Monday. Need laptop ready by Friday.', false),
-  ('cmt-5', '00000000-0000-0000-0000-000000000001', 'tkt-4', '66666666-6666-6666-6666-666666666666', 'Printer on floor 3 showing error. Cannot print.', false),
-  ('cmt-6', '00000000-0000-0000-0000-000000000001', 'tkt-4', '22222222-2222-2222-2222-222222222222', 'Need user to check paper tray and toner levels.', true),
-  ('cmt-7', '00000000-0000-0000-0000-000000000001', 'tkt-5', '55555555-5555-5555-5555-555555555555', 'CRM app crashes immediately on launch.', false),
-  ('cmt-8', '00000000-0000-0000-0000-000000000001', 'tkt-5', '33333333-3333-3333-3333-333333333333', 'Reinstalled CRM client. Issue resolved.', false)
-ON CONFLICT (id) DO NOTHING;
-
--- Insert KB articles
-INSERT INTO kb_article (id, tenant_id, title, status, visibility, category_id, owner_id, current_version) VALUES
-  ('kb-1', '00000000-0000-0000-0000-000000000001', 'How to connect to VPN', 'published', 'internal', 'cat-3', '22222222-2222-2222-2222-222222222222', 1),
-  ('kb-2', '00000000-0000-0000-0000-000000000001', 'Requesting a new laptop', 'published', 'public', 'cat-1', '33333333-3333-3333-3333-333333333333', 1),
-  ('kb-3', '00000000-0000-0000-0000-000000000001', 'Troubleshooting printer issues', 'published', 'internal', 'cat-1', '22222222-2222-2222-2222-222222222222', 1)
-ON CONFLICT (id) DO NOTHING;
-
--- Insert KB article versions
-INSERT INTO kb_article_version (id, article_id, version, body_md, body_html, editor_id, change_note) VALUES
-  ('kbv-1', 'kb-1', 1, '# VPN Connection Guide\n\n1. Open VPN client\n2. Enter credentials\n3. Click Connect', '<h1>VPN Connection Guide</h1><ol><li>Open VPN client</li><li>Enter credentials</li><li>Click Connect</li></ol>', '22222222-2222-2222-2222-222222222222', 'Initial version'),
-  ('kbv-2', 'kb-2', 1, '# New Laptop Request\n\n1. Go to catalog\n2. Select "New Laptop Request"\n3. Fill form and submit', '<h1>New Laptop Request</h1><ol><li>Go to catalog</li><li>Select "New Laptop Request"</li><li>Fill form and submit</li></ol>', '33333333-3333-3333-3333-333333333333', 'Initial version'),
-  ('kbv-3', 'kb-3', 1, '# Printer Troubleshooting\n\n1. Check paper tray\n2. Check toner\n3. Restart printer', '<h1>Printer Troubleshooting</h1><ol><li>Check paper tray</li><li>Check toner</li><li>Restart printer</li></ol>', '22222222-2222-2222-2222-222222222222', 'Initial version')
-ON CONFLICT (id) DO NOTHING;
-
--- Insert CI classes
-INSERT INTO ci_class (id, tenant_id, name, description, icon, parent_id) VALUES
-  ('cic-1', '00000000-0000-0000-0000-000000000001', 'Server', 'Physical or virtual server', '🖥️', NULL),
-  ('cic-2', '00000000-0000-0000-0000-000000000001', 'Application', 'Business application', '📱', NULL),
-  ('cic-3', '00000000-0000-0000-0000-000000000001', 'Database', 'Database instance', '🗄️', NULL),
-  ('cic-4', '00000000-0000-0000-0000-000000000001', 'Network Device', 'Switch, router, firewall', '🔌', NULL)
-ON CONFLICT (id) DO NOTHING;
-
--- Insert CIs
-INSERT INTO config_item (id, tenant_id, class_id, name, serial_number, status, environment, attributes, owner_group_id) VALUES
-  ('ci-1', '00000000-0000-0000-0000-000000000001', 'cic-1', 'MAIL-SRV-01', 'SRV-001', 'active', 'production', '{"os": "Linux", "cpu": "8 cores", "ram": "32GB"}', 'grp-2'),
-  ('ci-2', '00000000-0000-0000-0000-000000000001', 'cic-2', 'Email Service', NULL, 'active', 'production', '{"version": "2.4.1", "language": "Go"}', 'grp-2'),
-  ('ci-3', '00000000-0000-0000-0000-000000000001', 'cic-1', 'VPN-GW-01', 'SRV-002', 'active', 'production', '{"os": "Linux", "cpu": "4 cores", "ram": "16GB"}', 'grp-2'),
-  ('ci-4', '00000000-0000-0000-0000-000000000001', 'cic-2', 'CRM Application', NULL, 'active', 'production', '{"version": "5.2.0", "vendor": "Salesforce"}', 'grp-3')
-ON CONFLICT (id) DO NOTHING;
-
--- Insert CI relationships
-INSERT INTO ci_relationship (tenant_id, source_id, target_id, type) VALUES
-  ('00000000-0000-0000-0000-000000000001', 'ci-2', 'ci-1', 'runs_on'),
-  ('00000000-0000-0000-0000-000000000001', 'ci-4', 'ci-1', 'runs_on')
 ON CONFLICT DO NOTHING;
 
--- Link tickets to CIs
-INSERT INTO ticket_ci (tenant_id, ticket_id, ci_id, relation) VALUES
-  ('00000000-0000-0000-0000-000000000001', 'tkt-1', 'ci-1', 'affects'),
-  ('00000000-0000-0000-0000-000000000001', 'tkt-1', 'ci-2', 'affects'),
-  ('00000000-0000-0000-0000-000000000001', 'tkt-2', 'ci-3', 'affects'),
-  ('00000000-0000-0000-0000-000000000001', 'tkt-5', 'ci-4', 'affects')
+-- SLA policies ---------------------------------------------------------------
+INSERT INTO sla_policy (id, tenant_id, name, ticket_type, metric, match, target_minutes, calendar_id, warn_thresholds, sort_order) VALUES
+  ('e0000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000001', 'P1 Response - 24x7',       'incident', 'response',   '{"priority":[1]}',  30,   'c0000000-0000-0000-0000-000000000001', '{75,90}', 10),
+  ('e0000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000001', 'P1 Resolution - 24x7',     'incident', 'resolution', '{"priority":[1]}',  240,  'c0000000-0000-0000-0000-000000000001', '{75,90}', 10),
+  ('e0000000-0000-0000-0000-000000000003', '00000000-0000-0000-0000-000000000001', 'P2 Response - Business',   'incident', 'response',   '{"priority":[2]}',  120,  'c0000000-0000-0000-0000-000000000002', '{75,90}', 20),
+  ('e0000000-0000-0000-0000-000000000004', '00000000-0000-0000-0000-000000000001', 'P2 Resolution - Business', 'incident', 'resolution', '{"priority":[2]}',  480,  'c0000000-0000-0000-0000-000000000002', '{75,90}', 20),
+  ('e0000000-0000-0000-0000-000000000005', '00000000-0000-0000-0000-000000000001', 'P3+ Response - Business',  'incident', 'response',   '{}',                480,  'c0000000-0000-0000-0000-000000000002', '{75,90}', 100),
+  ('e0000000-0000-0000-0000-000000000006', '00000000-0000-0000-0000-000000000001', 'P3+ Resolution - Business','incident', 'resolution', '{}',                1440, 'c0000000-0000-0000-0000-000000000002', '{75,90}', 100),
+  ('e0000000-0000-0000-0000-000000000007', '00000000-0000-0000-0000-000000000001', 'Request Fulfilment',       'request',  'resolution', '{}',                2400, 'c0000000-0000-0000-0000-000000000002', '{75,90}', 100)
+ON CONFLICT DO NOTHING;
+
+-- Tickets (number and priority are assigned by the ticket_before_write trigger) --
+INSERT INTO ticket (id, tenant_id, type, title, description, status, impact, urgency, category, category_id,
+                    requester_id, assignee_id, assignment_group_id) VALUES
+  ('d0000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000001', 'incident', 'Email server down',
+   'Users unable to send/receive emails since 09:00', 'in_progress', 1, 1, 'email', 'b0000000-0000-0000-0000-000000000002',
+   '55555555-5555-5555-5555-555555555555', '22222222-2222-2222-2222-222222222222', 'a0000000-0000-0000-0000-000000000002'),
+  ('d0000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000001', 'incident', 'VPN connection fails',
+   'Cannot connect to corporate VPN from home', 'new', 2, 1, 'network', 'b0000000-0000-0000-0000-000000000003',
+   '66666666-6666-6666-6666-666666666666', NULL, NULL),
+  ('d0000000-0000-0000-0000-000000000003', '00000000-0000-0000-0000-000000000001', 'request', 'New laptop for new hire',
+   'Need MacBook Pro for John starting Monday', 'assigned', 3, 2, 'hardware', 'b0000000-0000-0000-0000-000000000001',
+   '55555555-5555-5555-5555-555555555555', '33333333-3333-3333-3333-333333333333', 'a0000000-0000-0000-0000-000000000001'),
+  ('d0000000-0000-0000-0000-000000000004', '00000000-0000-0000-0000-000000000001', 'incident', 'Printer not working',
+   'Floor 3 printer shows error code 0x800', 'pending_customer', 3, 3, 'hardware', 'b0000000-0000-0000-0000-000000000001',
+   '66666666-6666-6666-6666-666666666666', '22222222-2222-2222-2222-222222222222', 'a0000000-0000-0000-0000-000000000001'),
+  ('d0000000-0000-0000-0000-000000000005', '00000000-0000-0000-0000-000000000001', 'incident', 'Application crash',
+   'CRM app crashes on startup', 'resolved', 2, 2, 'software', 'b0000000-0000-0000-0000-000000000002',
+   '55555555-5555-5555-5555-555555555555', '33333333-3333-3333-3333-333333333333', 'a0000000-0000-0000-0000-000000000003')
+ON CONFLICT DO NOTHING;
+
+-- SLA instances (running clocks need segment_started_at + due_at; paused clocks need paused_at)
+INSERT INTO sla_instance (id, tenant_id, ticket_id, policy_id, calendar_id, metric, state, target_ms, elapsed_ms,
+                          segment_started_at, due_at, paused_at, breached, warned_thresholds, generation) VALUES
+  ('90000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000001', 'd0000000-0000-0000-0000-000000000001',
+   'e0000000-0000-0000-0000-000000000002', 'c0000000-0000-0000-0000-000000000001', 'resolution', 'running', 14400000, 0,
+   now() - interval '1 hour', now() + interval '3 hours', NULL, false, '{}', 1),
+  ('90000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000001', 'd0000000-0000-0000-0000-000000000002',
+   'e0000000-0000-0000-0000-000000000003', 'c0000000-0000-0000-0000-000000000002', 'response', 'running', 7200000, 0,
+   now(), now() + interval '2 hours', NULL, false, '{}', 1),
+  ('90000000-0000-0000-0000-000000000003', '00000000-0000-0000-0000-000000000001', 'd0000000-0000-0000-0000-000000000004',
+   'e0000000-0000-0000-0000-000000000006', 'c0000000-0000-0000-0000-000000000002', 'resolution', 'paused', 86400000, 3600000,
+   NULL, NULL, now(), false, '{}', 2)
+ON CONFLICT DO NOTHING;
+
+-- Ticket comments ------------------------------------------------------------
+INSERT INTO ticket_comment (id, tenant_id, ticket_id, author_id, body, is_internal) VALUES
+  ('70000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000001', 'd0000000-0000-0000-0000-000000000001', '55555555-5555-5555-5555-555555555555', 'Email has been down since 9am. Multiple users affected.', false),
+  ('70000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000001', 'd0000000-0000-0000-0000-000000000001', '22222222-2222-2222-2222-222222222222', 'Investigating the mail server. Found disk space issue.', true),
+  ('70000000-0000-0000-0000-000000000003', '00000000-0000-0000-0000-000000000001', 'd0000000-0000-0000-0000-000000000002', '66666666-6666-6666-6666-666666666666', 'Getting "connection timeout" error when trying to connect to VPN.', false),
+  ('70000000-0000-0000-0000-000000000004', '00000000-0000-0000-0000-000000000001', 'd0000000-0000-0000-0000-000000000003', '55555555-5555-5555-5555-555555555555', 'New hire John starts Monday. Need laptop ready by Friday.', false),
+  ('70000000-0000-0000-0000-000000000005', '00000000-0000-0000-0000-000000000001', 'd0000000-0000-0000-0000-000000000004', '66666666-6666-6666-6666-666666666666', 'Printer on floor 3 showing error. Cannot print.', false),
+  ('70000000-0000-0000-0000-000000000006', '00000000-0000-0000-0000-000000000001', 'd0000000-0000-0000-0000-000000000004', '22222222-2222-2222-2222-222222222222', 'Asked the user to check paper tray and toner levels.', false),
+  ('70000000-0000-0000-0000-000000000007', '00000000-0000-0000-0000-000000000001', 'd0000000-0000-0000-0000-000000000005', '55555555-5555-5555-5555-555555555555', 'CRM app crashes immediately on launch.', false),
+  ('70000000-0000-0000-0000-000000000008', '00000000-0000-0000-0000-000000000001', 'd0000000-0000-0000-0000-000000000005', '33333333-3333-3333-3333-333333333333', 'Reinstalled CRM client. Issue resolved.', false)
+ON CONFLICT DO NOTHING;
+
+-- Knowledge base -------------------------------------------------------------
+INSERT INTO kb_article (id, tenant_id, title, status, visibility, category, owner_id, current_version) VALUES
+  ('f0000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000001', 'How to connect to VPN', 'published', 'internal', 'network', '22222222-2222-2222-2222-222222222222', 1),
+  ('f0000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000001', 'Requesting a new laptop', 'published', 'public', 'hardware', '33333333-3333-3333-3333-333333333333', 1),
+  ('f0000000-0000-0000-0000-000000000003', '00000000-0000-0000-0000-000000000001', 'Troubleshooting printer issues', 'published', 'internal', 'hardware', '22222222-2222-2222-2222-222222222222', 1)
+ON CONFLICT DO NOTHING;
+
+INSERT INTO kb_article_version (tenant_id, article_id, version, title, body_json, body_text, change_note, author_id) VALUES
+  ('00000000-0000-0000-0000-000000000001', 'f0000000-0000-0000-0000-000000000001', 1, 'How to connect to VPN', '{}',
+   E'VPN Connection Guide\n1. Open VPN client\n2. Enter credentials\n3. Click Connect', 'Initial version', '22222222-2222-2222-2222-222222222222'),
+  ('00000000-0000-0000-0000-000000000001', 'f0000000-0000-0000-0000-000000000002', 1, 'Requesting a new laptop', '{}',
+   E'New Laptop Request\n1. Go to catalog\n2. Select "New Laptop Request"\n3. Fill form and submit', 'Initial version', '33333333-3333-3333-3333-333333333333'),
+  ('00000000-0000-0000-0000-000000000001', 'f0000000-0000-0000-0000-000000000003', 1, 'Troubleshooting printer issues', '{}',
+   E'Printer Troubleshooting\n1. Check paper tray\n2. Check toner\n3. Restart printer', 'Initial version', '22222222-2222-2222-2222-222222222222')
+ON CONFLICT DO NOTHING;
+
+-- CMDB -----------------------------------------------------------------------
+INSERT INTO ci_class (id, tenant_id, name) VALUES
+  ('80000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000001', 'server'),
+  ('80000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000001', 'application'),
+  ('80000000-0000-0000-0000-000000000003', '00000000-0000-0000-0000-000000000001', 'database'),
+  ('80000000-0000-0000-0000-000000000004', '00000000-0000-0000-0000-000000000001', 'network_device')
+ON CONFLICT DO NOTHING;
+
+INSERT INTO config_item (id, tenant_id, class_id, name, serial_number, lifecycle, criticality, environment, attributes, owner_group_id) VALUES
+  ('81000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000001', '80000000-0000-0000-0000-000000000001', 'MAIL-SRV-01', 'SRV-001', 'deployed', 1, 'production', '{"os":"Linux","cpu":"8 cores","ram":"32GB"}', 'a0000000-0000-0000-0000-000000000002'),
+  ('81000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000001', '80000000-0000-0000-0000-000000000002', 'Email Service', NULL, 'deployed', 1, 'production', '{"version":"2.4.1","language":"Go"}', 'a0000000-0000-0000-0000-000000000002'),
+  ('81000000-0000-0000-0000-000000000003', '00000000-0000-0000-0000-000000000001', '80000000-0000-0000-0000-000000000001', 'VPN-GW-01', 'SRV-002', 'deployed', 2, 'production', '{"os":"Linux","cpu":"4 cores","ram":"16GB"}', 'a0000000-0000-0000-0000-000000000002'),
+  ('81000000-0000-0000-0000-000000000004', '00000000-0000-0000-0000-000000000001', '80000000-0000-0000-0000-000000000002', 'CRM Application', NULL, 'deployed', 2, 'production', '{"version":"5.2.0","vendor":"Salesforce"}', 'a0000000-0000-0000-0000-000000000003')
+ON CONFLICT DO NOTHING;
+
+INSERT INTO ci_relationship (tenant_id, source_ci_id, target_ci_id, rel_type) VALUES
+  ('00000000-0000-0000-0000-000000000001', '81000000-0000-0000-0000-000000000002', '81000000-0000-0000-0000-000000000001', 'runs_on'),
+  ('00000000-0000-0000-0000-000000000001', '81000000-0000-0000-0000-000000000004', '81000000-0000-0000-0000-000000000001', 'runs_on')
+ON CONFLICT DO NOTHING;
+
+INSERT INTO ticket_ci (tenant_id, ticket_id, ci_id, role) VALUES
+  ('00000000-0000-0000-0000-000000000001', 'd0000000-0000-0000-0000-000000000001', '81000000-0000-0000-0000-000000000001', 'affected'),
+  ('00000000-0000-0000-0000-000000000001', 'd0000000-0000-0000-0000-000000000001', '81000000-0000-0000-0000-000000000002', 'affected'),
+  ('00000000-0000-0000-0000-000000000001', 'd0000000-0000-0000-0000-000000000002', '81000000-0000-0000-0000-000000000003', 'affected'),
+  ('00000000-0000-0000-0000-000000000001', 'd0000000-0000-0000-0000-000000000005', '81000000-0000-0000-0000-000000000004', 'affected')
+ON CONFLICT DO NOTHING;
+
+-- Retention policies ---------------------------------------------------------
+INSERT INTO retention_policy (tenant_id, table_name, retention_days, enabled) VALUES
+  ('00000000-0000-0000-0000-000000000001', 'audit_log', 365, true),
+  ('00000000-0000-0000-0000-000000000001', 'notification_log', 90, true),
+  ('00000000-0000-0000-0000-000000000001', 'in_app_notification', 30, true)
 ON CONFLICT DO NOTHING;

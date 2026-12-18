@@ -20,7 +20,7 @@ export class SlaHealthIndicator extends HealthIndicator {
       // Check for overdue SLA instances
       const result = await this.pool.query(`
         SELECT 
-          COUNT(*) FILTER (WHERE state = 'running' AND due_at < NOW()) as overdue,
+          COUNT(*) FILTER (WHERE state = 'running' AND NOT breached AND due_at < NOW() - INTERVAL '5 minutes') as overdue,
           COUNT(*) FILTER (WHERE state = 'running' AND due_at < NOW() + INTERVAL '1 hour') as due_soon,
           COUNT(*) FILTER (WHERE state = 'breached') as breached,
           COUNT(*) as total

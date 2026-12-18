@@ -42,6 +42,11 @@ const ROLE_PERMISSIONS: Record<string, Permission[]> = {
   ],
 };
 
+// Roles defined by the database enum (user_role). The older names above are kept as aliases.
+ROLE_PERMISSIONS.tier1_agent = ROLE_PERMISSIONS.agent;
+ROLE_PERMISSIONS.tier2_specialist = [...ROLE_PERMISSIONS.agent, 'tickets:assign', 'ai:read'];
+ROLE_PERMISSIONS.change_manager = [...ROLE_PERMISSIONS.group_manager, 'sla:write', 'admin:audit'];
+
 @Injectable()
 export class PermissionsGuard implements CanActivate {
   private readonly logger: LoggerService;

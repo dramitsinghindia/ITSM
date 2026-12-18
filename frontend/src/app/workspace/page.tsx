@@ -2,7 +2,7 @@
 
 import { useEffect, useCallback, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { KanbanSquare, List, RefreshCw, Search } from 'lucide-react';
+import { KanbanSquare, List, LogOut, RefreshCw, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -28,16 +28,22 @@ const QUEUES = [
 
 export default function AgentWorkspacePage() {
   const router = useRouter();
-  const { user, isLoading, isAuthenticated } = useAuth();
+  const { isLoading, isAuthenticated } = useAuth();
 
-  if (isLoading) {
+  // Redirect in an effect: navigating during render is not allowed.
+  useEffect(() => {
+    if (!isLoading && !isAuthenticated) router.replace('/auth/login');
+  }, [isLoading, isAuthenticated, router]);
+
+  if (isLoading || !isAuthenticated) {
     return <div className="flex h-screen items-center justify-center">Loading session…</div>;
   }
-  if (!isAuthenticated) {
-    router.replace('/auth/login');
-    return null;
-  }
+  // Hooks live in a separate component so they always run in the same order.
+  return <AgentWorkspace />;
+}
 
+function AgentWorkspace() {
+  const { user, logout } = useAuth();
   const [view, setView] = useState<View>('board');
   const [queue, setQueue] = useState('my-groups');
   const [tickets, setTickets] = useState<Ticket[]>([]);
@@ -66,9 +72,10 @@ export default function AgentWorkspacePage() {
 
   // Live updates: the server pushes changed tickets for this queue over SSE.
   useEffect(() => {
-    const stream = new EventSource(`/api/tickets/stream?queue=${encodeURIComponent(queue)}`);
+    const stream = new EventSource(ticketsApi.streamUrl(queue));
     stream.addEventListener('ticket', (event) => {
       const next = JSON.parse((event as MessageEvent<string>).data) as Ticket & { removed?: boolean };
+      if (!next?.id) return;
       setTickets((current) => {
         const rest = current.filter((t) => t.id !== next.id);
         // Ignore an event older than what is already shown (out-of-order delivery).
@@ -169,6 +176,10 @@ export default function AgentWorkspacePage() {
                 <TabsTrigger value="list" className="gap-1.5"><List className="h-4 w-4" aria-hidden /> List</TabsTrigger>
               </TabsList>
             </Tabs>
+            <span className="hidden text-sm text-muted-foreground sm:inline">{user?.name}</span>
+            <Button variant="ghost" size="icon" onClick={() => void logout()} aria-label="Sign out">
+              <LogOut className="h-4 w-4" aria-hidden />
+            </Button>
           </div>
         </header>
 

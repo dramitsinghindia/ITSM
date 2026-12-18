@@ -1,3 +1,4 @@
+# Single-binary Tempo for local development (Tempo 2.4).
 server:
   http_listen_port: 3200
 
@@ -11,17 +12,11 @@ distributor:
           endpoint: 0.0.0.0:4318
 
 ingester:
-  lifecycler:
-    ring:
-      replication_factor: 1
-      kvstore:
-        memberlist: {}
+  max_block_duration: 5m
 
 compactor:
-  ring:
-    replication_factor: 1
-    kvstore:
-      memberlist: {}
+  compaction:
+    block_retention: 48h
 
 storage:
   trace:
@@ -30,9 +25,3 @@ storage:
       path: /tmp/tempo/wal
     local:
       path: /tmp/tempo/blocks
-
-querier:
-  frontend:
-    search:
-      duration_offset: 1m
-      stale: 48h

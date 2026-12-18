@@ -4,16 +4,48 @@ import {
   Body,
   Get,
   Query,
+  Param,
   UseGuards,
   HttpCode,
   HttpStatus,
+  ParseUUIDPipe,
 } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
-import { NotificationService, NotificationPayload } from './notification.service';
+import { ArrayNotEmpty, IsArray, IsIn, IsNotEmpty, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
+import { NotificationService, NotificationChannel } from './notification.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Permissions } from '../auth/decorators/permissions.decorator';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
+import { User } from '../auth/auth.service';
+
+class SendNotificationDto {
+  @IsOptional()
+  @IsUUID()
+  userId?: string;
+
+  @IsArray()
+  @ArrayNotEmpty()
+  @IsIn(['email', 'slack', 'teams', 'webhook', 'in_app'], { each: true })
+  channels!: NotificationChannel[];
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(300)
+  subject!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(10000)
+  body!: string;
+
+  @IsOptional()
+  @IsUUID()
+  ticketId?: string;
+
+  @IsIn(['low', 'medium', 'high', 'urgent'])
+  priority!: 'low' | 'medium' | 'high' | 'urgent';
+}
 
 @ApiTags('Notifications')
 @Controller('notifications')
@@ -26,57 +58,23 @@ export class NotificationController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Send a notification' })
   @Permissions('tickets:write')
-  async send(
-    @Body() payload: NotificationPayload,
-    @CurrentUser() user: any
-  ): Promise<{ message: string }> {
-    await this.notificationService.sendNotification({
-      ...payload,
-      tenantId: user.tenantId,
-    });
+  async send(@Body() payload: SendNotificationDto, @CurrentUser() user: User): Promise<{ message: string }> {
+    await this.notificationService.sendNotification({ ...payload, tenantId: user.tenantId });
     return { message: 'Notification queued' };
   }
 
   @Get()
   @ApiOperation({ summary: 'Get notifications for current user' })
-  async list(
-    @CurrentUser() user: any,
-    @Query('limit') limit?: string,
-    @Query('unread') unread?: string
-  ): Promise<any> {
-    const client = await this.notificationService['pool'].connect();
-    try {
-      let query = `
-        SELECT * FROM in_app_notification
-        WHERE tenant_id = $1 AND user_id = $2
-      `;
-      const params: any[] = [user.tenantId, user.id];
-
-      if (unread === 'true') {
-        query += ` AND is_read = false`;
-      }
-
-      query += ` ORDER BY created_at DESC LIMIT $${params.length + 1}`;
-      params.push(parseInt(limit || '50', 10));
-
-      const result = await client.query(query, params);
-      return result.rows;
-    } finally {
-      client.release();
-    }
+  async list(@CurrentUser() user: User, @Query('limit') limit?: string, @Query('unread') unread?: string) {
+    const n = Math.min(Math.max(parseInt(limit || '50', 10) || 50, 1), 200);
+    return this.notificationService.listForUser(user.tenantId, user.id, n, unread === 'true');
   }
 
   @Post(':id/read')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Mark notification as read' })
-  async markRead(
-    @CurrentUser() user: any,
-    @Query('id') id: string
-  ): Promise<{ message: string }> {
-    await this.notificationService['pool'].query(
-      `UPDATE in_app_notification SET is_read = true WHERE id = $1 AND tenant_id = $2 AND user_id = $3`,
-      [id, user.tenantId, user.id]
-    );
+  async markRead(@CurrentUser() user: User, @Param('id', ParseUUIDPipe) id: string): Promise<{ message: string }> {
+    await this.notificationService.markRead(user.tenantId, user.id, id);
     return { message: 'Marked as read' };
   }
 }

@@ -70,10 +70,10 @@ docker-compose logs -f frontend
 
 Services will be available at:
 - **Frontend**: http://localhost:3000
-- **Backend API**: http://localhost:4000
+- **Backend API**: http://localhost:4000/api (also proxied at http://localhost:3000/api)
 - **API Docs (Swagger)**: http://localhost:4000/docs
-- **Health Check**: http://localhost:4000/health
-- **Metrics (Prometheus)**: http://localhost:4000/metrics
+- **Health Check**: http://localhost:4000/api/health
+- **Metrics (Prometheus)**: http://localhost:4000/api/metrics
 - **Grafana**: http://localhost:3001 (admin/admin)
 - **Prometheus**: http://localhost:9090
 - **Tempo (Tracing)**: http://localhost:3200
@@ -99,13 +99,15 @@ cd frontend && npm run dev
 ### Database Reset
 
 ```bash
-# Reset database (destroys all data)
-docker-compose down -v && docker-compose up -d postgres
+# Reset database (destroys all data). On an empty volume Postgres runs, in order:
+#   01 schema.sql, 02 schema-enterprise-additions.sql, 03 seed.sql
+docker compose down -v && docker compose up -d
 
-# Re-seed with demo data
-docker exec -i itsm_postgres psql -U itsm_owner -d itsm < db/schema.sql
-docker exec -i itsm_postgres psql -U itsm_owner -d itsm < db/schema-enterprise-additions.sql
-docker exec -i itsm_postgres psql -U itsm_owner -d itsm < db/seed.sql
+# Bring an existing database up to date (idempotent, additive)
+docker compose exec -T postgres psql -U itsm_owner -d itsm < db/schema-enterprise-additions.sql
+
+# Load the demo data into an existing database (idempotent)
+docker compose exec -T postgres psql -U itsm_owner -d itsm < db/seed.sql
 ```
 
 ## Features
@@ -113,9 +115,9 @@ docker exec -i itsm_postgres psql -U itsm_owner -d itsm < db/seed.sql
 ### Authentication & Authorization
 - **JWT access tokens** (15 min expiry) + **refresh tokens** (7 day expiry) with rotation
 - **OIDC/OAuth2** support (Keycloak, Microsoft Entra ID, Auth0, etc.)
-- **RBAC**: tenant_admin, group_manager, agent, end_user roles
+- **RBAC**: tenant_admin, change_manager, tier2_specialist, tier1_agent, end_user roles
 - **ABAC**: Fine-grained permissions (tickets:read, tickets:write, sla:write, kb:publish, admin:audit, etc.)
-- **Rate limiting**: per-endpoint sliding window (auth: 10/min, AI: 20/min, default: 100/min)
+- **Rate limiting**: global limit (default 300/min, `RATE_LIMIT_DEFAULT`) with stricter per-route limits (login: 10/min, AI: 30/min)
 - **Refresh token revocation** on logout and token reuse detection
 
 ### Security
@@ -201,7 +203,8 @@ GET    /api/auth/me                 # Current user profile
 ### Tickets
 ```
 GET    /api/tickets?queue=my-groups&open=true
-GET    /api/tickets/stream?queue=my-groups   # SSE
+GET    /api/tickets/stream?queue=my-groups&access_token=...   # SSE (EventSource cannot send headers)
+GET    /api/tickets/:id
 GET    /api/tickets/:id/activity
 POST   /api/tickets/:id/comments
 POST   /api/tickets/:id/transition
@@ -219,7 +222,7 @@ GET    /api/sla/policies
 ### AI
 ```
 POST   /api/ai/triage
-GET    /api/ai/deflect?q=...&tenantId=...
+GET    /api/ai/deflect?q=...&sessionId=<uuid>   # tenant/user come from the token; needs OPENAI_API_KEY
 POST   /api/ai/deflect/feedback
 GET    /api/ai/cluster/:ticketId
 ```
@@ -242,21 +245,21 @@ DELETE /api/admin/tenants/:id
 
 ### System
 ```
-GET    /health                      # Basic health
-GET    /health/live                 # Kubernetes liveness
-GET    /health/ready                # Kubernetes readiness
-GET    /health/startup              # Kubernetes startup
-GET    /metrics                     # Prometheus metrics
+GET    /api/health                  # Basic health
+GET    /api/health/live             # Kubernetes liveness
+GET    /api/health/ready            # Kubernetes readiness
+GET    /api/health/startup          # Kubernetes startup
+GET    /api/metrics                 # Prometheus metrics
 GET    /docs                        # Swagger UI
 ```
 
 ## Demo Credentials
 
-After seeding, the demo tenant has:
+After seeding a fresh database, the demo tenant has (all demo accounts use the password `Password123!`, for local development only):
 - **Tenant**: Acme Corporation (00000000-0000-0000-0000-000000000001)
 - **Admin**: admin@acme.com (tenant_admin)
-- **Agents**: agent1@acme.com, agent2@acme.com (agent)
-- **Manager**: manager@acme.com (group_manager)
+- **Agents**: agent1@acme.com (tier1_agent), agent2@acme.com (tier2_specialist)
+- **Manager**: manager@acme.com (change_manager)
 - **End Users**: user1@acme.com, user2@acme.com (end_user)
 
 Sample tickets: INC-000001 through INC-000004, REQ-000001
@@ -264,8 +267,8 @@ Sample tickets: INC-000001 through INC-000004, REQ-000001
 ## CI/CD
 
 GitHub Actions pipelines:
-- **CI** (`.github/workflows/ci.yml`): lint, typecheck, backend tests with Testcontainers, security scan (Trivy + Semgrep)
-- **CD** (`.github/workflows/cd.yml`): build & push Docker images to GHCR, deploy to staging, integration tests, deploy to production
+- **CI** (`.github/workflows/ci.yml`): backend lint, typecheck, unit tests and build; frontend typecheck and build; schema + seed applied to a real pgvector Postgres; Trivy scan
+- **CD** (`.github/workflows/cd.yml`): build & push `ghcr.io/<owner>/itsm-backend` and `itsm-frontend` images; Kubernetes deploy runs only when the repository variable `ENABLE_K8S_DEPLOY=true` and a `KUBECONFIG` secret are set
 
 ## Kubernetes
 

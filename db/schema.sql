@@ -155,7 +155,7 @@ CREATE TABLE ticket (
   FOREIGN KEY (tenant_id, requester_id)        REFERENCES app_user (tenant_id, id),
   FOREIGN KEY (tenant_id, assignee_id)         REFERENCES app_user (tenant_id, id),
   FOREIGN KEY (tenant_id, assignment_group_id) REFERENCES assignment_group (tenant_id, id),
-  FOREIGN KEY (tenant_id, category_id)         REFERENCES catalog_category (tenant_id, id),
+  -- (tenant_id, category_id) -> catalog_category is added after that table is created, below.
   FOREIGN KEY (tenant_id, parent_id)           REFERENCES ticket (tenant_id, id)
 );
 
@@ -261,6 +261,9 @@ CREATE TABLE catalog_category (
   PRIMARY KEY (tenant_id, id),
   FOREIGN KEY (tenant_id, parent_id) REFERENCES catalog_category (tenant_id, id)
 );
+
+ALTER TABLE ticket ADD CONSTRAINT ticket_category_fk
+  FOREIGN KEY (tenant_id, category_id) REFERENCES catalog_category (tenant_id, id);
 
 CREATE TABLE catalog_item (
   id            uuid NOT NULL DEFAULT gen_random_uuid(),
@@ -700,6 +703,8 @@ CREATE TABLE audit_log (
 -- Partitions are created monthly by a scheduled job (pg_partman or a worker).
 CREATE TABLE audit_log_2026_11 PARTITION OF audit_log FOR VALUES FROM ('2026-11-01') TO ('2026-12-01');
 CREATE TABLE audit_log_2026_12 PARTITION OF audit_log FOR VALUES FROM ('2026-12-01') TO ('2027-01-01');
+-- Catch-all so audited writes never fail when the monthly partition job has not run yet.
+CREATE TABLE audit_log_default PARTITION OF audit_log DEFAULT;
 CREATE INDEX audit_entity_idx ON audit_log (tenant_id, entity_type, entity_id, occurred_at DESC);
 CREATE INDEX audit_actor_idx  ON audit_log (tenant_id, actor_id, occurred_at DESC);
 

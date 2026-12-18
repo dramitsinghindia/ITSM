@@ -1,5 +1,8 @@
-import { Injectable, Inject } from '@nestjs/common';
-import { Pool, PoolClient } from 'pg';
+import { Injectable, Inject, NotFoundException, ConflictException, BadRequestException } from '@nestjs/common';
+import { PoolClient } from 'pg';
+import { Database } from './database.module';
+import { SlaService, SlaView, Tx } from '../sla/sla.service';
+import { MetricsService } from '../common/metrics/metrics.service';
 
 export type TicketStatus =
   | 'new'
@@ -11,7 +14,37 @@ export type TicketStatus =
   | 'closed'
   | 'cancelled';
 
-export interface Ticket {
+export const OPEN_STATUSES: TicketStatus[] = ['new', 'assigned', 'in_progress', 'pending_customer', 'pending_vendor'];
+
+/** Server-side state machine. The frontend mirrors it only for instant feedback. */
+export const VALID_TRANSITIONS: Record<TicketStatus, TicketStatus[]> = {
+  new: ['assigned', 'cancelled'],
+  assigned: ['in_progress', 'cancelled'],
+  in_progress: ['assigned', 'pending_customer', 'pending_vendor', 'resolved', 'cancelled'],
+  pending_customer: ['in_progress', 'resolved', 'cancelled'],
+  pending_vendor: ['in_progress', 'cancelled'],
+  resolved: ['in_progress', 'closed'],
+  closed: [],
+  cancelled: [],
+};
+
+/** Who is acting. Always taken from the verified access token. */
+export interface Actor {
+  id: string;
+  tenantId: string;
+  roles: string[];
+}
+
+export interface TriageSuggestionView {
+  source: 'knn' | 'llm' | 'none';
+  category: { value: string; confidence: number } | null;
+  assignmentGroup: { id: string; name: string; confidence: number } | null;
+  confidence: number;
+  evidence: string[];
+  applied: boolean;
+}
+
+export interface TicketWithDetails {
   id: string;
   tenant_id: string;
   number: string;
@@ -20,42 +53,22 @@ export interface Ticket {
   description: string;
   status: TicketStatus;
   priority: 1 | 2 | 3 | 4 | 5;
+  category: string | null;
   category_id: string | null;
+  category_name: string | null;
   is_major: boolean;
   child_count: number;
   requester_id: string;
+  requester_name: string;
   assignee_id: string | null;
+  assignee_name: string | null;
   assignment_group_id: string | null;
+  assignment_group_name: string | null;
   version: number;
   created_at: Date;
   updated_at: Date;
-}
-
-export interface TicketWithDetails extends Ticket {
-  requester_name: string;
-  assignee_name: string | null;
-  assignment_group_name: string | null;
-  category_name: string | null;
   sla: SlaView | null;
-  ai_triage: TriageSuggestion | null;
-}
-
-export interface SlaView {
-  metric: 'response' | 'resolution';
-  state: 'running' | 'paused' | 'met' | 'breached';
-  breached: boolean;
-  due_at: string | null;
-  warn_at: { 75: string | null; 90: string | null };
-  remaining_ms: number;
-}
-
-export interface TriageSuggestion {
-  source: 'knn' | 'llm' | 'none';
-  category: { value: string; confidence: number } | null;
-  assignment_group: { id: string; name: string; confidence: number } | null;
-  confidence: number;
-  evidence: string[];
-  applied: boolean;
+  ai_triage: TriageSuggestionView | null;
 }
 
 export interface Activity {
@@ -66,80 +79,245 @@ export interface Activity {
   at: string;
 }
 
-export interface QueueOptions {
-  queue: string;
-  openOnly?: boolean;
-  userId?: string;
-}
+const STAFF_ROLES = ['tier1_agent', 'tier2_specialist', 'change_manager', 'tenant_admin', 'agent', 'group_manager'];
+const isStaff = (actor: Actor) => actor.roles.some((r) => STAFF_ROLES.includes(r));
+
+const TICKET_SELECT = `
+  SELECT
+    t.id, t.tenant_id, t.number, t.type, t.title, t.description, t.status, t.priority,
+    t.category, t.category_id, t.is_major, t.requester_id, t.assignee_id, t.assignment_group_id,
+    t.version, t.created_at, t.updated_at, t.ai_triage,
+    u.display_name  AS requester_name,
+    a.display_name  AS assignee_name,
+    ag.name         AS assignment_group_name,
+    c.name          AS category_name,
+    sg.name         AS suggested_group_name,
+    (SELECT count(*)::int FROM ticket ch WHERE ch.tenant_id = t.tenant_id AND ch.parent_id = t.id) AS child_count
+  FROM ticket t
+  JOIN app_user u ON u.tenant_id = t.tenant_id AND u.id = t.requester_id
+  LEFT JOIN app_user a ON a.tenant_id = t.tenant_id AND a.id = t.assignee_id
+  LEFT JOIN assignment_group ag ON ag.tenant_id = t.tenant_id AND ag.id = t.assignment_group_id
+  LEFT JOIN catalog_category c ON c.tenant_id = t.tenant_id AND c.id = t.category_id
+  LEFT JOIN assignment_group sg ON sg.tenant_id = t.tenant_id
+        AND sg.id::text = COALESCE(t.ai_triage -> 'assignmentGroupId' ->> 'value', t.ai_triage -> 'assignmentGroup' ->> 'id')
+  WHERE t.tenant_id = current_setting('app.tenant_id')::uuid`;
+
+/** Adapts a pg client to the small Tx port the SLA engine uses. */
+const asTx = (client: PoolClient): Tx => ({
+  query: async (sql, params) => (await client.query(sql, params as unknown[])).rows,
+});
 
 @Injectable()
 export class TicketsService {
-  constructor(@Inject('DATABASE') private readonly db: any) {}
+  constructor(
+    @Inject('DATABASE') private readonly db: Database,
+    private readonly sla: SlaService,
+    private readonly metrics: MetricsService,
+  ) {}
 
-  async listQueue(queue: string, userId: string = '00000000-0000-0000-0000-000000000001', openOnly: boolean = true): Promise<TicketWithDetails[]> {
-    const tenantId = this.extractTenantId(userId);
-    return this.db.withTenant(tenantId, async (tx: PoolClient) => {
-      const result = await this.buildQueueQuery(tx, queue, userId, openOnly);
-      return result.rows.map(this.mapTicket);
-    }, userId);
+  private run<T>(actor: Actor, fn: (tx: PoolClient) => Promise<T>): Promise<T> {
+    return this.db.withTenant(actor.tenantId, fn, { actorId: actor.id, roles: actor.roles });
   }
 
-  private extractTenantId(userId: string): string {
-    return '00000000-0000-0000-0000-000000000001';
+  async listQueue(actor: Actor, queue: string, openOnly = true): Promise<TicketWithDetails[]> {
+    return this.run(actor, async (tx) => {
+      const params: unknown[] = [];
+      let where = '';
+
+      // End users only ever see their own tickets, whatever queue they ask for.
+      if (!isStaff(actor)) {
+        params.push(actor.id);
+        where += ` AND t.requester_id = $${params.length}::uuid`;
+      } else {
+        switch (queue) {
+          case 'mine':
+            params.push(actor.id);
+            where += ` AND t.assignee_id = $${params.length}::uuid`;
+            break;
+          case 'unassigned':
+            where += ` AND t.assignee_id IS NULL`;
+            break;
+          case 'major':
+            where += ` AND t.is_major = true`;
+            break;
+          case 'all':
+            break;
+          case 'my-groups':
+          default:
+            params.push(actor.id);
+            where += ` AND (
+              t.assignee_id = $${params.length}::uuid
+              OR t.assignment_group_id IN (
+                SELECT gm.group_id FROM group_member gm
+                 WHERE gm.tenant_id = t.tenant_id AND gm.user_id = $${params.length}::uuid)
+              OR (t.assignee_id IS NULL AND t.status IN ('new', 'assigned'))
+            )`;
+            break;
+        }
+      }
+
+      if (openOnly) {
+        params.push(OPEN_STATUSES);
+        where += ` AND t.status = ANY($${params.length}::text[])`;
+      }
+
+      const result = await tx.query(`${TICKET_SELECT}${where} ORDER BY t.priority, t.created_at LIMIT 500`, params);
+      return this.withSla(tx, result.rows);
+    });
   }
 
-  private async buildQueueQuery(tx: PoolClient, queue: string, userId: string, openOnly: boolean = true) {
-    const openStatuses = "('new', 'assigned', 'in_progress', 'pending_customer', 'pending_vendor')";
-    const baseQuery = `
-      SELECT
-        t.*,
-        u.display_name as requester_name,
-        a.display_name as assignee_name,
-        ag.name as assignment_group_name,
-        c.name as category_name
-      FROM ticket t
-      JOIN app_user u ON u.id = t.requester_id
-      LEFT JOIN app_user a ON a.id = t.assignee_id
-      LEFT JOIN assignment_group ag ON ag.id = t.assignment_group_id
-      LEFT JOIN catalog_category c ON c.id = t.category_id
-      WHERE t.tenant_id = current_setting('app.tenant_id')::uuid
-    `;
+  async getTicket(actor: Actor, ticketId: string): Promise<TicketWithDetails> {
+    return this.run(actor, (tx) => this.load(tx, actor, ticketId));
+  }
 
-    let whereClause = '';
-    let params: any[] = [];
-    switch (queue) {
-      case 'mine':
-        whereClause = ' AND t.assignee_id = $1::uuid';
-        params = [userId];
-        break;
-      case 'unassigned':
-        whereClause = ' AND t.assignee_id IS NULL AND t.status IN (\'new\', \'assigned\')';
-        break;
-      case 'major':
-        whereClause = ' AND t.is_major = true';
-        break;
-      case 'all':
-        whereClause = '';
-        break;
-      case 'my-groups':
-      default:
-        whereClause = ` AND (
-          t.assignee_id = $1::uuid
-          OR t.assignment_group_id IN (SELECT group_id FROM group_member WHERE user_id = $1::uuid AND tenant_id = current_setting('app.tenant_id')::uuid)
-          OR t.assignee_id IS NULL AND t.status IN ('new', 'assigned')
-        )`;
-        params = [userId];
-        break;
+  async getActivity(actor: Actor, ticketId: string): Promise<Activity[]> {
+    return this.run(actor, async (tx) => {
+      await this.load(tx, actor, ticketId); // 404 / visibility check
+      const result = await tx.query(
+        `SELECT tc.id, tc.is_internal, tc.body, tc.created_at AS at, u.display_name AS author
+           FROM ticket_comment tc
+           LEFT JOIN app_user u ON u.tenant_id = tc.tenant_id AND u.id = tc.author_id
+          WHERE tc.ticket_id = $1 AND tc.tenant_id = current_setting('app.tenant_id')::uuid
+            AND ($2::boolean OR NOT tc.is_internal)
+          ORDER BY tc.created_at DESC`,
+        [ticketId, isStaff(actor)],
+      );
+      return result.rows.map((r: any) => ({
+        id: r.id,
+        kind: r.is_internal ? 'work_note' : 'comment',
+        author: r.author || 'System',
+        body: r.body,
+        at: new Date(r.at).toISOString(),
+      }));
+    });
+  }
+
+  async addComment(actor: Actor, ticketId: string, body: string, internal: boolean): Promise<Activity> {
+    if (internal && !isStaff(actor)) {
+      throw new BadRequestException('Only agents can add internal work notes');
     }
-
-    if (openOnly) {
-      whereClause += ` AND t.status IN ${openStatuses}`;
-    }
-
-    return tx.query(baseQuery + whereClause, params);
+    return this.run(actor, async (tx) => {
+      const ticket = await this.load(tx, actor, ticketId);
+      const result = await tx.query(
+        `INSERT INTO ticket_comment (tenant_id, ticket_id, author_id, body, is_internal)
+         VALUES (current_setting('app.tenant_id')::uuid, $1, $2, $3, $4)
+         RETURNING id, body, is_internal, created_at,
+                   (SELECT display_name FROM app_user WHERE tenant_id = current_setting('app.tenant_id')::uuid AND id = $2) AS author`,
+        [ticketId, actor.id, body, internal],
+      );
+      // The first public reply from an agent stops the response clock.
+      if (!internal && isStaff(actor) && actor.id !== ticket.requester_id) {
+        await this.sla.onFirstResponse(asTx(tx), ticketId);
+      }
+      const r = result.rows[0];
+      return {
+        id: r.id,
+        kind: r.is_internal ? 'work_note' : 'comment',
+        author: r.author || 'System',
+        body: r.body,
+        at: new Date(r.created_at).toISOString(),
+      };
+    });
   }
 
-  private mapTicket(row: any): TicketWithDetails {
+  async transition(actor: Actor, ticketId: string, to: TicketStatus, version: number, note?: string): Promise<TicketWithDetails> {
+    return this.run(actor, async (tx) => {
+      const current = await tx.query(
+        `SELECT id, status, version, priority, type FROM ticket
+          WHERE id = $1 AND tenant_id = current_setting('app.tenant_id')::uuid FOR UPDATE`,
+        [ticketId],
+      );
+      const ticket = current.rows[0];
+      if (!ticket) throw new NotFoundException('Ticket not found');
+      if (ticket.version !== version) {
+        throw new ConflictException('The ticket was changed by someone else. Reload and try again.');
+      }
+      const from = ticket.status as TicketStatus;
+      if (!VALID_TRANSITIONS[from]?.includes(to)) {
+        throw new BadRequestException(`Invalid transition from ${from} to ${to}`);
+      }
+
+      // version and updated_at are maintained by the ticket_before_write trigger.
+      await tx.query(
+        `UPDATE ticket
+            SET status = $1,
+                assignee_id = CASE WHEN $1 = 'in_progress' AND assignee_id IS NULL THEN $3::uuid ELSE assignee_id END,
+                closed_at = CASE WHEN $1 IN ('closed', 'cancelled') THEN now() ELSE NULL END
+          WHERE id = $2 AND tenant_id = current_setting('app.tenant_id')::uuid`,
+        [to, ticketId, actor.id],
+      );
+
+      if (note) {
+        await tx.query(
+          `INSERT INTO ticket_comment (tenant_id, ticket_id, author_id, body, is_internal)
+           VALUES (current_setting('app.tenant_id')::uuid, $1, $2, $3, true)`,
+          [ticketId, actor.id, note],
+        );
+      }
+
+      await this.sla.onTicketStatusChanged(asTx(tx), actor.tenantId, ticketId, from, to);
+      this.metrics.recordTicketTransition(from, to, actor.tenantId);
+      return this.load(tx, actor, ticketId);
+    });
+  }
+
+  async acceptTriage(actor: Actor, ticketId: string, version: number): Promise<TicketWithDetails> {
+    return this.run(actor, async (tx) => {
+      const current = await tx.query(
+        `SELECT id, version, ai_triage FROM ticket
+          WHERE id = $1 AND tenant_id = current_setting('app.tenant_id')::uuid FOR UPDATE`,
+        [ticketId],
+      );
+      const ticket = current.rows[0];
+      if (!ticket) throw new NotFoundException('Ticket not found');
+      if (ticket.version !== version) {
+        throw new ConflictException('The ticket was changed by someone else. Reload and try again.');
+      }
+
+      const triage = ticket.ai_triage;
+      if (!triage || triage.source === 'none' || triage.applied) {
+        throw new BadRequestException('No triage suggestion to apply');
+      }
+
+      // TriageService stores { assignmentGroupId: { value } }; older rows may use { assignmentGroup: { id } }.
+      const groupId = triage.assignmentGroupId?.value ?? triage.assignmentGroup?.id ?? null;
+      await tx.query(
+        `UPDATE ticket
+            SET category = COALESCE($1, category),
+                assignment_group_id = COALESCE($2::uuid, assignment_group_id),
+                status = CASE WHEN status = 'new' AND $2::uuid IS NOT NULL THEN 'assigned' ELSE status END,
+                ai_triage = jsonb_set(ai_triage, '{applied}', 'true')
+          WHERE id = $3 AND tenant_id = current_setting('app.tenant_id')::uuid`,
+        [triage.category?.value ?? null, groupId, ticketId],
+      );
+      if (triage.source === 'knn' || triage.source === 'llm') {
+        this.metrics.recordTriageApplied(triage.source, actor.tenantId);
+      }
+      return this.load(tx, actor, ticketId);
+    });
+  }
+
+  // ------------------------------------------------------------ internals --
+
+  private async load(tx: PoolClient, actor: Actor, ticketId: string): Promise<TicketWithDetails> {
+    const params: unknown[] = [ticketId];
+    let where = ' AND t.id = $1';
+    if (!isStaff(actor)) {
+      params.push(actor.id);
+      where += ' AND t.requester_id = $2';
+    }
+    const result = await tx.query(`${TICKET_SELECT}${where}`, params);
+    if (result.rows.length === 0) throw new NotFoundException('Ticket not found');
+    const [ticket] = await this.withSla(tx, result.rows);
+    return ticket;
+  }
+
+  private async withSla(tx: PoolClient, rows: any[]): Promise<TicketWithDetails[]> {
+    const views = await this.sla.viewsForTickets(asTx(tx), rows.map((r) => r.id));
+    return rows.map((row) => this.mapTicket(row, views.get(row.id) ?? null));
+  }
+
+  private mapTicket(row: any, sla: SlaView | null): TicketWithDetails {
     return {
       id: row.id,
       tenant_id: row.tenant_id,
@@ -149,165 +327,43 @@ export class TicketsService {
       description: row.description,
       status: row.status,
       priority: row.priority,
+      category: row.category,
       category_id: row.category_id,
+      category_name: row.category_name,
       is_major: row.is_major,
-      child_count: row.child_count,
+      child_count: row.child_count ?? 0,
       requester_id: row.requester_id,
+      requester_name: row.requester_name,
       assignee_id: row.assignee_id,
+      assignee_name: row.assignee_name,
       assignment_group_id: row.assignment_group_id,
+      assignment_group_name: row.assignment_group_name,
       version: row.version,
       created_at: row.created_at,
       updated_at: row.updated_at,
-      requester_name: row.requester_name,
-      assignee_name: row.assignee_name,
-      assignment_group_name: row.assignment_group_name,
-      category_name: row.category_name,
-      sla: row.sla,
-      ai_triage: row.ai_triage,
+      sla,
+      ai_triage: this.mapTriage(row.ai_triage, row.suggested_group_name),
     };
   }
 
-  async getActivity(ticketId: string): Promise<Activity[]> {
-    const tenantId = this.extractTenantId(ticketId);
-    return this.db.withTenant(tenantId, async (tx: PoolClient) => {
-      const result = await tx.query(
-        `SELECT
-           tc.id,
-           tc.is_internal,
-           tc.body,
-           tc.created_at as at,
-           u.display_name as author
-         FROM ticket_comment tc
-         LEFT JOIN app_user u ON u.id = tc.author_id
-         WHERE tc.ticket_id = $1 AND tc.tenant_id = current_setting('app.tenant_id')::uuid
-         ORDER BY tc.created_at DESC`,
-        [ticketId]
-      );
-      return result.rows.map((r: any) => ({
-        id: r.id,
-        kind: r.is_internal ? 'work_note' : 'comment',
-        author: r.author || 'System',
-        body: r.body,
-        at: r.at.toISOString(),
-      }));
-    });
-  }
-
-  async addComment(ticketId: string, body: string, internal: boolean, userId: string): Promise<Activity> {
-    const tenantId = this.extractTenantId(userId);
-    return this.db.withTenant(tenantId, async (tx: PoolClient) => {
-      const result = await tx.query(
-        `INSERT INTO ticket_comment (tenant_id, ticket_id, author_id, body, is_internal)
-         VALUES (current_setting('app.tenant_id')::uuid, $1, $2, $3, $4)
-         RETURNING id, author_id, body, is_internal, created_at`,
-        [ticketId, userId, body, internal]
-      );
-      const r = result.rows[0];
-      return { id: r.id, kind: 'comment', author: r.author_id, body: r.body, at: r.created_at.toISOString() };
-    });
-  }
-
-  async transition(
-    ticketId: string,
-    to: TicketStatus,
-    version: number,
-    note?: string,
-    userId: string = '00000000-0000-0000-0000-000000000001'
-  ): Promise<TicketWithDetails> {
-    const tenantId = this.extractTenantId(userId);
-    return this.db.withTenant(tenantId, async (tx: PoolClient) => {
-      const current = await tx.query(
-        `SELECT * FROM ticket WHERE id = $1 AND version = $2`,
-        [ticketId, version]
-      );
-      if (current.rows.length === 0) {
-        throw new Error('Ticket not found or version mismatch');
-      }
-
-      const ticket = current.rows[0];
-      const validTransitions: Record<TicketStatus, TicketStatus[]> = {
-        new: ['assigned', 'cancelled'],
-        assigned: ['in_progress', 'cancelled'],
-        in_progress: ['assigned', 'pending_customer', 'pending_vendor', 'resolved', 'cancelled'],
-        pending_customer: ['in_progress', 'resolved', 'cancelled'],
-        pending_vendor: ['in_progress', 'cancelled'],
-        resolved: ['in_progress', 'closed'],
-        closed: [],
-        cancelled: [],
-      };
-
-      if (!validTransitions[ticket.status].includes(to)) {
-        throw new Error(`Invalid transition from ${ticket.status} to ${to}`);
-      }
-
-      await tx.query(
-        `UPDATE ticket SET status = $1, version = version + 1, updated_at = NOW() WHERE id = $2`,
-        [to, ticketId]
-      );
-
-      if (note) {
-        await tx.query(
-          `INSERT INTO ticket_comment (tenant_id, ticket_id, author_id, body, is_internal)
-           VALUES (current_setting('app.tenant_id')::uuid, $1, $2, $3, true)`,
-          [ticketId, userId, note]
-        );
-      }
-
-      const updated = await tx.query(`SELECT * FROM ticket WHERE id = $1`, [ticketId]);
-      return this.mapTicket(updated.rows[0]);
-    });
-  }
-
-  async acceptTriage(ticketId: string, version: number, userId: string = '00000000-0000-0000-0000-000000000001'): Promise<TicketWithDetails> {
-    const tenantId = this.extractTenantId(userId);
-    return this.db.withTenant(tenantId, async (tx: PoolClient) => {
-      const current = await tx.query(
-        `SELECT * FROM ticket WHERE id = $1 AND version = $2`,
-        [ticketId, version]
-      );
-      if (current.rows.length === 0) {
-        throw new Error('Ticket not found or version mismatch');
-      }
-
-      const ticket = current.rows[0];
-      if (!ticket.ai_triage || ticket.ai_triage.source === 'none' || ticket.ai_triage.applied) {
-        throw new Error('No triage suggestion to apply');
-      }
-
-      const triage = ticket.ai_triage;
-      await tx.query(
-        `UPDATE ticket
-         SET category_id = $1, assignment_group_id = $2, ai_triage = jsonb_set(ai_triage, '{applied}', 'true'),
-             version = version + 1, updated_at = NOW()
-         WHERE id = $3`,
-        [triage.category?.value || null, triage.assignment_group?.id || null, ticketId]
-      );
-
-      const updated = await tx.query(`SELECT * FROM ticket WHERE id = $1`, [ticketId]);
-      return this.mapTicket(updated.rows[0]);
-    });
-  }
-
-  async getTicketStream(queue: string): Promise<ReadableStream> {
-    const encoder = new TextEncoder();
-    let interval: NodeJS.Timeout;
-
-    const stream = new ReadableStream({
-      start(controller) {
-        const send = (data: any) => {
-          controller.enqueue(encoder.encode(`event: ticket\ndata: ${JSON.stringify(data)}\n\n`));
-        };
-
-        send({ type: 'connected', queue });
-
-        interval = setInterval(async () => {
-        }, 30000);
-      },
-      cancel() {
-        if (interval) clearInterval(interval);
-      },
-    });
-
-    return stream;
+  /** Normalise the stored suggestion to the shape the workspace renders. */
+  private mapTriage(raw: any, groupName: string | null): TriageSuggestionView | null {
+    if (!raw) return null;
+    const groupVote = raw.assignmentGroupId ?? null;
+    const legacy = raw.assignmentGroup ?? raw.assignment_group ?? null;
+    let assignmentGroup: TriageSuggestionView['assignmentGroup'] = null;
+    if (groupVote?.value) {
+      assignmentGroup = { id: groupVote.value, name: groupName ?? 'Unknown group', confidence: groupVote.confidence ?? 0 };
+    } else if (legacy?.id) {
+      assignmentGroup = { id: legacy.id, name: legacy.name ?? groupName ?? 'Unknown group', confidence: legacy.confidence ?? 0 };
+    }
+    return {
+      source: raw.source ?? 'none',
+      category: raw.category ?? null,
+      assignmentGroup,
+      confidence: raw.confidence ?? 0,
+      evidence: raw.evidence ?? [],
+      applied: !!raw.applied,
+    };
   }
 }

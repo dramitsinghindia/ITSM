@@ -75,10 +75,6 @@ export class NotificationService {
       ]
     );
 
-    this.metrics.recordDeflectionEvent(
-      'ticket_created',
-      payload.tenantId
-    );
   }
 
   private async sendEmail(payload: NotificationPayload): Promise<void> {
@@ -130,6 +126,11 @@ export class NotificationService {
   }
 
   private async saveInApp(payload: NotificationPayload): Promise<void> {
+    if (!payload.userId) {
+      // in_app_notification.user_id is NOT NULL: broadcast notifications have no in-app target.
+      this.logger.warn('Skipping in-app notification without a recipient', { tenantId: payload.tenantId });
+      return;
+    }
     await this.pool.query(
       `INSERT INTO in_app_notification (tenant_id, user_id, ticket_id, title, body, is_read, created_at)
        VALUES ($1, $2, $3, $4, $5, false, NOW())`,
@@ -140,6 +141,34 @@ export class NotificationService {
         payload.subject,
         payload.body,
       ]
+    );
+  }
+
+  async listForUser(tenantId: string, userId: string, limit: number, unreadOnly: boolean) {
+    const result = await this.pool.query(
+      `SELECT id, title, body, is_read, read_at, ticket_id, created_at
+         FROM in_app_notification
+        WHERE tenant_id = $1 AND user_id = $2 AND ($3::boolean = false OR is_read = false)
+        ORDER BY created_at DESC
+        LIMIT $4`,
+      [tenantId, userId, unreadOnly, limit],
+    );
+    return result.rows.map((r) => ({
+      id: r.id,
+      title: r.title,
+      body: r.body,
+      isRead: r.is_read,
+      readAt: r.read_at,
+      ticketId: r.ticket_id,
+      createdAt: r.created_at,
+    }));
+  }
+
+  async markRead(tenantId: string, userId: string, id: string): Promise<void> {
+    await this.pool.query(
+      `UPDATE in_app_notification SET is_read = true, read_at = COALESCE(read_at, now())
+        WHERE id = $1 AND tenant_id = $2 AND user_id = $3`,
+      [id, tenantId, userId],
     );
   }
 
