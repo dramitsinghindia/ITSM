@@ -10,6 +10,9 @@ import { PermissionsGuard } from '../auth/guards/permissions.guard';
 import { Permissions } from '../auth/decorators/permissions.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { User } from '../auth/auth.service';
+import { LiveUpdatesService } from '../events/live-updates.service';
+
+const STAFF_ROLES = ['tier1_agent', 'tier2_specialist', 'change_manager', 'tenant_admin', 'agent', 'group_manager'];
 
 const STATUSES = Object.keys(VALID_TRANSITIONS);
 
@@ -105,7 +108,10 @@ const actorOf = (user: User): Actor => ({ id: user.id, tenantId: user.tenantId, 
 @UseGuards(JwtAuthGuard, PermissionsGuard)
 @Controller('tickets')
 export class TicketsController {
-  constructor(private readonly ticketsService: TicketsService) {}
+  constructor(
+    private readonly ticketsService: TicketsService,
+    private readonly live: LiveUpdatesService,
+  ) {}
 
   @Get()
   @Permissions('tickets:read')
@@ -127,23 +133,40 @@ export class TicketsController {
   }
 
   /**
-   * Server-sent events for the workspace. Currently a heartbeat channel; the
-   * client reloads the queue itself. Registered before ':id' so it is not
-   * mistaken for a ticket id.
+   * Server-sent events for the workspace. Signals carry ids only (a ticket
+   * changed, you have a notification); the browser re-reads through the API, so
+   * RLS still decides what it sees. Signals are filtered to the caller's tenant,
+   * and end users only get signals about their own tickets and notifications.
+   * Registered before ':id' so it is not mistaken for a ticket id.
    */
   @Get('stream')
   @SkipThrottle()
   @Permissions('tickets:read')
-  streamTickets(@Query('queue') queue: string, @Res() res: Response) {
+  streamTickets(@Query('queue') queue: string, @Res() res: Response, @CurrentUser() user: User) {
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
     res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders();
 
-    res.write(`event: connected\ndata: ${JSON.stringify({ queue: queue || 'my-groups' })}\n\n`);
-    const interval = setInterval(() => res.write(`:keepalive\n\n`), 15000);
-    res.on('close', () => clearInterval(interval));
+    const staff = user.roles.some((r) => STAFF_ROLES.includes(r));
+    const send = (event: string, data: unknown) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    send('connected', { queue: queue || 'my-groups' });
+
+    const unsubscribe = this.live.listen((signal) => {
+      if (signal.tenantId !== user.tenantId) return;
+      if (signal.kind === 'notification') {
+        if (signal.userIds?.includes(user.id)) send('notification', { type: signal.type, ticketId: signal.ticketId });
+        return;
+      }
+      if (!staff && signal.requesterId !== user.id) return;
+      send('ticket', { type: signal.type, ticketId: signal.ticketId });
+    });
+    const keepalive = setInterval(() => res.write(`:keepalive\n\n`), 15000);
+    res.on('close', () => {
+      clearInterval(keepalive);
+      unsubscribe();
+    });
   }
 
   @Get(':id')

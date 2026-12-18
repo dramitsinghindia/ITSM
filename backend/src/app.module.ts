@@ -13,6 +13,7 @@ import { RateLimitModule } from './common/rate-limiting/rate-limit.module';
 import { MetricsModule } from './common/metrics/metrics.module';
 import { NotificationModule } from './notification/notification.module';
 import { TenantModule } from './tenant/tenant.module';
+import { EventsModule } from './events/events.module';
 
 @Module({
   imports: [
@@ -37,6 +38,7 @@ import { TenantModule } from './tenant/tenant.module';
     HealthModule,
     NotificationModule,
     TenantModule,
+    EventsModule,
   ],
 })
 export class AppModule {}

@@ -2,6 +2,7 @@ import { Injectable, Inject } from '@nestjs/common';
 import { Database } from '../tickets/database.module';
 import { LoggerService } from '../common/logging/logger.service';
 import { MetricsService } from '../common/metrics/metrics.service';
+import { ChatChannel, EmailChannel } from './channels';
 
 export type NotificationChannel = 'email' | 'slack' | 'teams' | 'webhook' | 'in_app';
 
@@ -25,6 +26,8 @@ export class NotificationService {
   constructor(
     @Inject('DATABASE') private readonly db: Database,
     private readonly metrics: MetricsService,
+    private readonly chat: ChatChannel,
+    private readonly email: EmailChannel,
   ) {
     this.logger = new LoggerService(NotificationService.name);
   }
@@ -84,51 +87,33 @@ export class NotificationService {
   }
 
   private async sendEmail(payload: NotificationPayload): Promise<void> {
-    const smtpHost = process.env.SMTP_HOST;
-    if (!smtpHost) {
-      this.logger.warn('SMTP not configured, skipping email');
-      return;
-    }
-    // Integrate with nodemailer / SES / SendGrid
-    this.logger.log('Email notification sent', {
-      tenantId: payload.tenantId,
-      subject: payload.subject,
-      to: payload.userId,
-    });
+    if (!this.email.configured) throw new Error('SMTP is not configured');
+    if (!payload.userId) throw new Error('Email needs a userId');
+    const { rows } = await this.query(
+      payload.tenantId,
+      `SELECT email FROM app_user WHERE tenant_id = current_setting('app.tenant_id')::uuid AND id = $1 AND active`,
+      [payload.userId],
+    );
+    if (!rows[0]) throw new Error('Recipient not found');
+    await this.email.send([rows[0].email], payload.subject, payload.body);
   }
 
   private async sendSlack(payload: NotificationPayload): Promise<void> {
-    const webhookUrl = process.env.SLACK_WEBHOOK_URL;
-    if (!webhookUrl) {
-      this.logger.warn('Slack webhook not configured');
-      return;
-    }
-    // POST to Slack webhook
-    this.logger.log('Slack notification sent', {
-      tenantId: payload.tenantId,
-      subject: payload.subject,
-    });
+    await this.sendChat(payload);
   }
 
   private async sendTeams(payload: NotificationPayload): Promise<void> {
-    const webhookUrl = process.env.TEAMS_WEBHOOK_URL;
-    if (!webhookUrl) {
-      this.logger.warn('Teams webhook not configured');
-      return;
-    }
-    // POST to Teams webhook
-    this.logger.log('Teams notification sent', {
-      tenantId: payload.tenantId,
-      subject: payload.subject,
-    });
+    await this.sendChat(payload);
   }
 
-  private async sendWebhook(payload: NotificationPayload): Promise<void> {
-    // Generic webhook delivery
-    this.logger.log('Webhook notification sent', {
-      tenantId: payload.tenantId,
-      subject: payload.subject,
-    });
+  /** Slack and Teams share the tenant chat channel configuration. */
+  private async sendChat(payload: NotificationPayload): Promise<void> {
+    if (!this.chat.configured) throw new Error('No chat webhook is configured (SLACK_WEBHOOK_URL / TEAMS_WEBHOOK_URL)');
+    await this.chat.send(`*${payload.subject}*\n${payload.body}`);
+  }
+
+  private async sendWebhook(_payload: NotificationPayload): Promise<void> {
+    throw new Error('Generic webhook delivery is not configured');
   }
 
   private async saveInApp(payload: NotificationPayload): Promise<void> {

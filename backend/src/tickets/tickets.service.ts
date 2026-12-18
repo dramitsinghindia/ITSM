@@ -309,6 +309,12 @@ export class TicketsService {
                    (SELECT display_name FROM app_user WHERE tenant_id = current_setting('app.tenant_id')::uuid AND id = $2) AS author`,
         [ticketId, actor.id, body, internal],
       );
+      await this.emit(tx, 'ticket.commented', ticketId, {
+        actorId: actor.id,
+        commentId: result.rows[0].id,
+        internal,
+        excerpt: body.slice(0, 280),
+      });
       // The first public reply from an agent stops the response clock.
       if (!internal && isStaff(actor) && actor.id !== ticket.requester_id) {
         await this.sla.onFirstResponse(asTx(tx), ticketId);
@@ -360,6 +366,7 @@ export class TicketsService {
       }
 
       await this.sla.onTicketStatusChanged(asTx(tx), actor.tenantId, ticketId, from, to);
+      await this.emit(tx, 'ticket.status_changed', ticketId, { actorId: actor.id, from, to, note: note ? note.slice(0, 280) : undefined });
       this.metrics.recordTicketTransition(from, to, actor.tenantId);
       return this.load(tx, actor, ticketId);
     });
@@ -402,6 +409,15 @@ export class TicketsService {
   }
 
   // ------------------------------------------------------------ internals --
+
+  /** Outbox row in the caller's transaction: published by the relay only if this commits. */
+  private async emit(tx: PoolClient, type: string, ticketId: string, payload: Record<string, unknown>) {
+    await tx.query(
+      `INSERT INTO outbox_event (tenant_id, event_type, entity_type, entity_id, payload)
+       VALUES (current_setting('app.tenant_id')::uuid, $1, 'ticket', $2, $3)`,
+      [type, ticketId, JSON.stringify(payload)],
+    );
+  }
 
   private async load(tx: PoolClient, actor: Actor, ticketId: string): Promise<TicketWithDetails> {
     const params: unknown[] = [ticketId];

@@ -29,6 +29,14 @@ export class MetricsService implements OnModuleInit {
   public readonly dbConnections: Gauge;
   public readonly redisConnections: Gauge;
 
+  // Outbox relay
+  public readonly outboxPublished: Counter;
+  public readonly outboxFailures: Counter;
+  public readonly outboxDead: Counter;
+  public readonly outboxLag: Histogram;
+  public readonly outboxBacklog: Gauge;
+  public readonly outboxOldestPending: Gauge;
+
   constructor() {
     this.logger = new LoggerService(MetricsService.name);
     this.registry = new Registry();
@@ -150,6 +158,42 @@ export class MetricsService implements OnModuleInit {
     this.redisConnections = new Gauge({
       name: 'itsm_redis_connections',
       help: 'Redis connection count',
+      registers: [this.registry],
+    });
+
+    this.outboxPublished = new Counter({
+      name: 'itsm_outbox_published_total',
+      help: 'Outbox events delivered to all consumers',
+      labelNames: ['event_type'],
+      registers: [this.registry],
+    });
+    this.outboxFailures = new Counter({
+      name: 'itsm_outbox_consumer_failures_total',
+      help: 'Outbox consumer failures (each is retried)',
+      labelNames: ['consumer', 'event_type'],
+      registers: [this.registry],
+    });
+    this.outboxDead = new Counter({
+      name: 'itsm_outbox_dead_total',
+      help: 'Outbox events parked after exhausting retries',
+      labelNames: ['event_type'],
+      registers: [this.registry],
+    });
+    this.outboxLag = new Histogram({
+      name: 'itsm_outbox_publish_lag_seconds',
+      help: 'Time from event creation to publication',
+      buckets: [0.1, 0.5, 1, 2, 5, 10, 30, 60, 300, 1800],
+      registers: [this.registry],
+    });
+    this.outboxBacklog = new Gauge({
+      name: 'itsm_outbox_backlog',
+      help: 'Unpublished outbox events (pending or dead)',
+      labelNames: ['state'],
+      registers: [this.registry],
+    });
+    this.outboxOldestPending = new Gauge({
+      name: 'itsm_outbox_oldest_pending_seconds',
+      help: 'Age of the oldest pending outbox event',
       registers: [this.registry],
     });
   }

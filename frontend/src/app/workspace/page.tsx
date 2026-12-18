@@ -12,8 +12,9 @@ import { TicketBoard } from '@/components/workspace/ticket-board';
 import { TicketDrawer } from '@/components/workspace/ticket-drawer';
 import { TicketList } from '@/components/workspace/ticket-list';
 import { NewTicketSheet } from '@/components/workspace/new-ticket-sheet';
+import { NotificationBell, NOTIFICATIONS_CHANGED } from '@/components/workspace/notification-bell';
 import { slaTone } from '@/components/workspace/sla-badge';
-import { ApiError, ticketsApi } from '@/lib/api';
+import { ApiError, authApi, ticketsApi } from '@/lib/api';
 import { useNow } from '@/lib/use-now';
 import { useAuth } from '@/lib/auth-context';
 import { STATUS_LABEL, Ticket, TicketStatus } from '@/lib/types';
@@ -72,22 +73,47 @@ function AgentWorkspace() {
     void load();
   }, [load]);
 
-  // Live updates: the server pushes changed tickets for this queue over SSE.
+  // Live updates: the server signals "a ticket changed" / "you have a notification"
+  // over SSE; the queue is then re-read through the API (debounced, so a burst
+  // of events causes one reload).
+  const [streamGeneration, setStreamGeneration] = useState(0);
   useEffect(() => {
+    let reloadTimer: ReturnType<typeof setTimeout> | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
     const stream = new EventSource(ticketsApi.streamUrl(queue));
-    stream.addEventListener('ticket', (event) => {
-      const next = JSON.parse((event as MessageEvent<string>).data) as Ticket & { removed?: boolean };
-      if (!next?.id) return;
-      setTickets((current) => {
-        const rest = current.filter((t) => t.id !== next.id);
-        // Ignore an event older than what is already shown (out-of-order delivery).
-        const shown = current.find((t) => t.id === next.id);
-        if (shown && shown.version > next.version) return current;
-        return next.removed ? rest : [...rest, next];
-      });
+    stream.addEventListener('ticket', () => {
+      if (reloadTimer) clearTimeout(reloadTimer);
+      reloadTimer = setTimeout(() => void load(), 800);
     });
-    return () => stream.close();
-  }, [queue]);
+    stream.addEventListener('notification', () => window.dispatchEvent(new Event(NOTIFICATIONS_CHANGED)));
+    stream.onerror = () => {
+      // The browser retries transient drops itself. A closed stream usually means the
+      // access token in its URL expired: refresh the session, then reconnect.
+      if (stream.readyState !== EventSource.CLOSED) return;
+      retryTimer = setTimeout(() => {
+        authApi
+          .me()
+          .catch(() => undefined)
+          .finally(() => setStreamGeneration((g) => g + 1));
+      }, 5000);
+    };
+    return () => {
+      stream.close();
+      if (reloadTimer) clearTimeout(reloadTimer);
+      if (retryTimer) clearTimeout(retryTimer);
+    };
+  }, [queue, load, streamGeneration]);
+
+  /** Open a ticket from a notification, even if it is not in the current queue. */
+  const openTicket = useCallback(async (ticketId: string) => {
+    try {
+      const ticket = await ticketsApi.get(ticketId);
+      setTickets((current) => (current.some((t) => t.id === ticketId) ? current.map((t) => (t.id === ticketId ? ticket : t)) : [...current, ticket]));
+      setSelectedId(ticketId);
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : 'Could not open the ticket');
+    }
+  }, []);
 
   useEffect(() => {
     if (!notice) return;
@@ -192,6 +218,7 @@ function AgentWorkspace() {
                 <TabsTrigger value="list" className="gap-1.5"><List className="h-4 w-4" aria-hidden /> List</TabsTrigger>
               </TabsList>
             </Tabs>
+            <NotificationBell onOpenTicket={(id) => void openTicket(id)} />
             <span className="hidden text-sm text-muted-foreground sm:inline">{user?.name}</span>
             <Button variant="ghost" size="icon" onClick={() => void logout()} aria-label="Sign out">
               <LogOut className="h-4 w-4" aria-hidden />

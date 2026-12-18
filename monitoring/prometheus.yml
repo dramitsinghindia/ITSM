@@ -9,13 +9,21 @@ scrape_configs:
   - job_name: 'itsm-backend'
     static_configs:
       - targets: ['backend:4000']
-    # The API serves everything under the global /api prefix.
     metrics_path: /api/metrics
+    scrape_interval: 10s
+
+  - job_name: 'itom-pipeline'
+    static_configs:
+      - targets: ['host.docker.internal:8080']
+    metrics_path: /metrics
+    scrape_interval: 10s
+
+  - job_name: 'itom-orchestrator'
+    static_configs:
+      - targets: ['host.docker.internal:8081']
+    metrics_path: /metrics
     scrape_interval: 10s
 
   - job_name: 'prometheus'
     static_configs:
       - targets: ['localhost:9090']
-
-  # Add postgres-exporter / redis-exporter / node-exporter jobs (and an
-  # alertmanager) here once those services are added to docker-compose.yml.
