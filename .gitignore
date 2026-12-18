@@ -40,9 +40,9 @@ coverage/
 
 # Database
 *.sql
-!db/schema.sql
-!db/seed.sql
-!db/schema-enterprise-additions.sql
+!backend/db/**/*.sql
+
+
 
 # Misc
 *.tsbuildinfo

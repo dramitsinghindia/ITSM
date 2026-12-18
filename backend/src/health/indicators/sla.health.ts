@@ -15,23 +15,39 @@ export class SlaHealthIndicator extends HealthIndicator {
     this.logger = new LoggerService(SlaHealthIndicator.name);
   }
 
+  private async asWorker(sql: string) {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SET LOCAL ROLE itsm_worker');
+      const result = await client.query(sql);
+      await client.query('COMMIT');
+      return result;
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw e;
+    } finally {
+      client.release();
+    }
+  }
+
   async isHealthy(key: string): Promise<HealthIndicatorResult> {
     try {
-      // Check for overdue SLA instances
-      const result = await this.pool.query(`
+      // Overdue clocks are counted across tenants as itsm_worker, whose only cross-tenant
+      // policy is SELECT on running SLA instances. As itsm_app without a tenant, RLS
+      // would hide every row and the check would always pass.
+      const result = await this.asWorker(`
         SELECT 
           COUNT(*) FILTER (WHERE state = 'running' AND NOT breached AND due_at < NOW() - INTERVAL '5 minutes') as overdue,
           COUNT(*) FILTER (WHERE state = 'running' AND due_at < NOW() + INTERVAL '1 hour') as due_soon,
-          COUNT(*) FILTER (WHERE state = 'breached') as breached,
           COUNT(*) as total
         FROM sla_instance
-        WHERE state IN ('running', 'breached')
+        WHERE state = 'running'
       `);
 
       const stats = result.rows[0];
       const overdue = parseInt(stats.overdue, 10);
       const dueSoon = parseInt(stats.due_soon, 10);
-      const breached = parseInt(stats.breached, 10);
 
       // Health is degraded if there are overdue SLAs (stuck timers)
       const isHealthy = overdue === 0;
@@ -39,7 +55,6 @@ export class SlaHealthIndicator extends HealthIndicator {
       const details = {
         overdue,
         dueSoon,
-        breached,
         total: parseInt(stats.total, 10),
       };
 

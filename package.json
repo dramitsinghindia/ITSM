@@ -12,6 +12,8 @@
     "build:frontend": "npm run build --prefix frontend",
     "test": "npm test --prefix backend",
     "db:reset": "docker compose down -v && docker compose up -d postgres",
-    "db:seed": "docker compose exec -T postgres psql -U itsm_owner -d itsm -f /docker-entrypoint-initdb.d/03-seed.sql"
+    "db:migrate": "docker compose run --rm migrate",
+    "db:migrate:status": "docker compose run --rm migrate node dist/db/migrate.js --status",
+    "db:seed": "docker compose run --rm migrate node dist/db/migrate.js --seed"
   }
 }

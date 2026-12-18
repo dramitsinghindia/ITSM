@@ -21,6 +21,8 @@ COPY package*.json ./
 # Pruned production dependencies, including the natively built bcrypt binding
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
+# Versioned SQL migrations and demo seed, applied by "node dist/db/migrate.js"
+COPY --from=builder /app/db ./db
 
 USER node
 EXPOSE 4000

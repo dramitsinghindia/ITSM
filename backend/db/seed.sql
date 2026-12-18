@@ -1,7 +1,8 @@
 -- =============================================================================
 -- ITSM Platform: Seed Data
--- Run after schema.sql and schema-enterprise-additions.sql.
--- Populates a demo tenant. Idempotent: every insert is ON CONFLICT DO NOTHING.
+-- Loaded by the migration runner (node dist/db/migrate.js --seed, or SEED_DEMO_DATA=true).
+-- Populates a demo tenant. Idempotent: every insert is ON CONFLICT DO NOTHING, and groups
+-- are referenced by name so it also works on databases whose groups have other ids.
 --
 -- Demo logins (all users share one password, change it outside local dev):
 --   admin@acme.com    tenant_admin       password: Password123!
@@ -48,11 +49,11 @@ INSERT INTO assignment_group (id, tenant_id, name, tier) VALUES
 ON CONFLICT DO NOTHING;
 
 INSERT INTO group_member (tenant_id, group_id, user_id) VALUES
-  ('00000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000001', '22222222-2222-2222-2222-222222222222'),
-  ('00000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000001', '33333333-3333-3333-3333-333333333333'),
-  ('00000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000002', '22222222-2222-2222-2222-222222222222'),
-  ('00000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000003', '33333333-3333-3333-3333-333333333333'),
-  ('00000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000002', '44444444-4444-4444-4444-444444444444')
+  ('00000000-0000-0000-0000-000000000001', (SELECT id FROM assignment_group WHERE tenant_id = '00000000-0000-0000-0000-000000000001' AND name = 'Service Desk'), '22222222-2222-2222-2222-222222222222'),
+  ('00000000-0000-0000-0000-000000000001', (SELECT id FROM assignment_group WHERE tenant_id = '00000000-0000-0000-0000-000000000001' AND name = 'Service Desk'), '33333333-3333-3333-3333-333333333333'),
+  ('00000000-0000-0000-0000-000000000001', (SELECT id FROM assignment_group WHERE tenant_id = '00000000-0000-0000-0000-000000000001' AND name = 'Infrastructure'), '22222222-2222-2222-2222-222222222222'),
+  ('00000000-0000-0000-0000-000000000001', (SELECT id FROM assignment_group WHERE tenant_id = '00000000-0000-0000-0000-000000000001' AND name = 'Applications'), '33333333-3333-3333-3333-333333333333'),
+  ('00000000-0000-0000-0000-000000000001', (SELECT id FROM assignment_group WHERE tenant_id = '00000000-0000-0000-0000-000000000001' AND name = 'Infrastructure'), '44444444-4444-4444-4444-444444444444')
 ON CONFLICT DO NOTHING;
 
 -- Catalog categories ---------------------------------------------------------
@@ -91,19 +92,19 @@ INSERT INTO ticket (id, tenant_id, type, title, description, status, impact, urg
                     requester_id, assignee_id, assignment_group_id) VALUES
   ('d0000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000001', 'incident', 'Email server down',
    'Users unable to send/receive emails since 09:00', 'in_progress', 1, 1, 'email', 'b0000000-0000-0000-0000-000000000002',
-   '55555555-5555-5555-5555-555555555555', '22222222-2222-2222-2222-222222222222', 'a0000000-0000-0000-0000-000000000002'),
+   '55555555-5555-5555-5555-555555555555', '22222222-2222-2222-2222-222222222222', (SELECT id FROM assignment_group WHERE tenant_id = '00000000-0000-0000-0000-000000000001' AND name = 'Infrastructure')),
   ('d0000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000001', 'incident', 'VPN connection fails',
    'Cannot connect to corporate VPN from home', 'new', 2, 1, 'network', 'b0000000-0000-0000-0000-000000000003',
    '66666666-6666-6666-6666-666666666666', NULL, NULL),
   ('d0000000-0000-0000-0000-000000000003', '00000000-0000-0000-0000-000000000001', 'request', 'New laptop for new hire',
    'Need MacBook Pro for John starting Monday', 'assigned', 3, 2, 'hardware', 'b0000000-0000-0000-0000-000000000001',
-   '55555555-5555-5555-5555-555555555555', '33333333-3333-3333-3333-333333333333', 'a0000000-0000-0000-0000-000000000001'),
+   '55555555-5555-5555-5555-555555555555', '33333333-3333-3333-3333-333333333333', (SELECT id FROM assignment_group WHERE tenant_id = '00000000-0000-0000-0000-000000000001' AND name = 'Service Desk')),
   ('d0000000-0000-0000-0000-000000000004', '00000000-0000-0000-0000-000000000001', 'incident', 'Printer not working',
    'Floor 3 printer shows error code 0x800', 'pending_customer', 3, 3, 'hardware', 'b0000000-0000-0000-0000-000000000001',
-   '66666666-6666-6666-6666-666666666666', '22222222-2222-2222-2222-222222222222', 'a0000000-0000-0000-0000-000000000001'),
+   '66666666-6666-6666-6666-666666666666', '22222222-2222-2222-2222-222222222222', (SELECT id FROM assignment_group WHERE tenant_id = '00000000-0000-0000-0000-000000000001' AND name = 'Service Desk')),
   ('d0000000-0000-0000-0000-000000000005', '00000000-0000-0000-0000-000000000001', 'incident', 'Application crash',
    'CRM app crashes on startup', 'resolved', 2, 2, 'software', 'b0000000-0000-0000-0000-000000000002',
-   '55555555-5555-5555-5555-555555555555', '33333333-3333-3333-3333-333333333333', 'a0000000-0000-0000-0000-000000000003')
+   '55555555-5555-5555-5555-555555555555', '33333333-3333-3333-3333-333333333333', (SELECT id FROM assignment_group WHERE tenant_id = '00000000-0000-0000-0000-000000000001' AND name = 'Applications'))
 ON CONFLICT DO NOTHING;
 
 -- SLA instances (running clocks need segment_started_at + due_at; paused clocks need paused_at)
@@ -157,10 +158,10 @@ INSERT INTO ci_class (id, tenant_id, name) VALUES
 ON CONFLICT DO NOTHING;
 
 INSERT INTO config_item (id, tenant_id, class_id, name, serial_number, lifecycle, criticality, environment, attributes, owner_group_id) VALUES
-  ('81000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000001', '80000000-0000-0000-0000-000000000001', 'MAIL-SRV-01', 'SRV-001', 'deployed', 1, 'production', '{"os":"Linux","cpu":"8 cores","ram":"32GB"}', 'a0000000-0000-0000-0000-000000000002'),
-  ('81000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000001', '80000000-0000-0000-0000-000000000002', 'Email Service', NULL, 'deployed', 1, 'production', '{"version":"2.4.1","language":"Go"}', 'a0000000-0000-0000-0000-000000000002'),
-  ('81000000-0000-0000-0000-000000000003', '00000000-0000-0000-0000-000000000001', '80000000-0000-0000-0000-000000000001', 'VPN-GW-01', 'SRV-002', 'deployed', 2, 'production', '{"os":"Linux","cpu":"4 cores","ram":"16GB"}', 'a0000000-0000-0000-0000-000000000002'),
-  ('81000000-0000-0000-0000-000000000004', '00000000-0000-0000-0000-000000000001', '80000000-0000-0000-0000-000000000002', 'CRM Application', NULL, 'deployed', 2, 'production', '{"version":"5.2.0","vendor":"Salesforce"}', 'a0000000-0000-0000-0000-000000000003')
+  ('81000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000001', '80000000-0000-0000-0000-000000000001', 'MAIL-SRV-01', 'SRV-001', 'deployed', 1, 'production', '{"os":"Linux","cpu":"8 cores","ram":"32GB"}', (SELECT id FROM assignment_group WHERE tenant_id = '00000000-0000-0000-0000-000000000001' AND name = 'Infrastructure')),
+  ('81000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000001', '80000000-0000-0000-0000-000000000002', 'Email Service', NULL, 'deployed', 1, 'production', '{"version":"2.4.1","language":"Go"}', (SELECT id FROM assignment_group WHERE tenant_id = '00000000-0000-0000-0000-000000000001' AND name = 'Infrastructure')),
+  ('81000000-0000-0000-0000-000000000003', '00000000-0000-0000-0000-000000000001', '80000000-0000-0000-0000-000000000001', 'VPN-GW-01', 'SRV-002', 'deployed', 2, 'production', '{"os":"Linux","cpu":"4 cores","ram":"16GB"}', (SELECT id FROM assignment_group WHERE tenant_id = '00000000-0000-0000-0000-000000000001' AND name = 'Infrastructure')),
+  ('81000000-0000-0000-0000-000000000004', '00000000-0000-0000-0000-000000000001', '80000000-0000-0000-0000-000000000002', 'CRM Application', NULL, 'deployed', 2, 'production', '{"version":"5.2.0","vendor":"Salesforce"}', (SELECT id FROM assignment_group WHERE tenant_id = '00000000-0000-0000-0000-000000000001' AND name = 'Applications'))
 ON CONFLICT DO NOTHING;
 
 INSERT INTO ci_relationship (tenant_id, source_ci_id, target_ci_id, rel_type) VALUES

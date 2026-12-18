@@ -1,5 +1,5 @@
 import { Injectable, Inject } from '@nestjs/common';
-import { Pool } from 'pg';
+import { Database } from '../tickets/database.module';
 import { LoggerService } from '../common/logging/logger.service';
 import { MetricsService } from '../common/metrics/metrics.service';
 
@@ -23,10 +23,15 @@ export class NotificationService {
   private readonly logger: LoggerService;
 
   constructor(
-    @Inject('PG_POOL') private readonly pool: Pool,
+    @Inject('DATABASE') private readonly db: Database,
     private readonly metrics: MetricsService,
   ) {
     this.logger = new LoggerService(NotificationService.name);
+  }
+
+  /** Runs one statement in a tenant-scoped transaction (RLS applies). */
+  private query(tenantId: string, sql: string, params: unknown[]) {
+    return this.db.withTenant(tenantId, (tx) => tx.query(sql, params));
   }
 
   async sendNotification(payload: NotificationPayload): Promise<void> {
@@ -62,7 +67,8 @@ export class NotificationService {
     }
 
     // Log notification event
-    await this.pool.query(
+    await this.query(
+      payload.tenantId,
       `INSERT INTO notification_log (tenant_id, ticket_id, user_id, subject, channels, status, created_at)
        VALUES ($1, $2, $3, $4, $5, $6, NOW())`,
       [
@@ -131,7 +137,8 @@ export class NotificationService {
       this.logger.warn('Skipping in-app notification without a recipient', { tenantId: payload.tenantId });
       return;
     }
-    await this.pool.query(
+    await this.query(
+      payload.tenantId,
       `INSERT INTO in_app_notification (tenant_id, user_id, ticket_id, title, body, is_read, created_at)
        VALUES ($1, $2, $3, $4, $5, false, NOW())`,
       [
@@ -145,7 +152,8 @@ export class NotificationService {
   }
 
   async listForUser(tenantId: string, userId: string, limit: number, unreadOnly: boolean) {
-    const result = await this.pool.query(
+    const result = await this.query(
+      tenantId,
       `SELECT id, title, body, is_read, read_at, ticket_id, created_at
          FROM in_app_notification
         WHERE tenant_id = $1 AND user_id = $2 AND ($3::boolean = false OR is_read = false)
@@ -165,7 +173,8 @@ export class NotificationService {
   }
 
   async markRead(tenantId: string, userId: string, id: string): Promise<void> {
-    await this.pool.query(
+    await this.query(
+      tenantId,
       `UPDATE in_app_notification SET is_read = true, read_at = COALESCE(read_at, now())
         WHERE id = $1 AND tenant_id = $2 AND user_id = $3`,
       [id, tenantId, userId],

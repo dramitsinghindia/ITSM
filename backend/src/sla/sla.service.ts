@@ -320,7 +320,13 @@ export class SlaService {
       if (PAUSING_STATUSES.has(to)) after = pauseClock(before, cal, now);
       else if (PAUSING_STATUSES.has(from)) after = resumeClock(before, cal, now);
 
-      if (before.metric === 'resolution' && (to === 'resolved' || to === 'cancelled')) {
+      // Resolving stops the resolution clock; a ticket that is cancelled or closed
+      // stops every clock, including a response clock nobody answered.
+      if (
+        (before.metric === 'resolution' && to === 'resolved') ||
+        to === 'cancelled' ||
+        to === 'closed'
+      ) {
         after = completeClock(after, cal, now);
       }
       if (before.metric === 'resolution' && from === 'resolved' && to === 'in_progress') {

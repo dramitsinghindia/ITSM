@@ -1,6 +1,7 @@
-import { Injectable, Inject, NotFoundException, BadRequestException } from '@nestjs/common';
-import { Pool } from 'pg';
+import { Injectable, Inject, NotFoundException, BadRequestException, ForbiddenException } from '@nestjs/common';
+import { Pool, PoolClient } from 'pg';
 import { LoggerService } from '../common/logging/logger.service';
+import { Database, PROVISIONING_POOL } from '../tickets/database.module';
 
 export interface Tenant {
   id: string;
@@ -16,23 +17,49 @@ const ALWAYS_ON_WEEK = JSON.stringify(
   Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map((d) => [d, [{ start: '00:00', end: '24:00' }]])),
 );
 
-/** Platform-level tenant administration (table: tenant(id, slug, name, settings, created_at)). */
+/**
+ * Tenant administration.
+ *
+ * Reading and configuring the caller's own tenant runs as the application role
+ * under RLS. Creating and deleting tenants are platform operations: they need a
+ * separate provisioning role (PG_PROVISIONING_USER) and are refused without it.
+ */
 @Injectable()
 export class TenantService {
   private readonly logger: LoggerService;
 
-  constructor(@Inject('PG_POOL') private readonly pool: Pool) {
+  constructor(
+    @Inject('DATABASE') private readonly db: Database,
+    @Inject(PROVISIONING_POOL) private readonly provisioning: Pool | null,
+  ) {
     this.logger = new LoggerService(TenantService.name);
+  }
+
+  async getOwnTenant(tenantId: string): Promise<Tenant> {
+    return this.db.withTenant(tenantId, async (tx) => {
+      const result = await tx.query(`SELECT * FROM tenant WHERE id = current_setting('app.tenant_id')::uuid`);
+      if (!result.rows[0]) throw new NotFoundException('Tenant not found');
+      return this.mapTenant(result.rows[0]);
+    });
+  }
+
+  async updateOwnTenant(tenantId: string, data: Partial<{ name: string; settings: Record<string, unknown> }>): Promise<Tenant> {
+    return this.db.withTenant(tenantId, async (tx) => {
+      const result = await tx.query(
+        `UPDATE tenant SET name = COALESCE($1, name), settings = COALESCE($2::jsonb, settings)
+          WHERE id = current_setting('app.tenant_id')::uuid RETURNING *`,
+        [data.name ?? null, data.settings ? JSON.stringify(data.settings) : null],
+      );
+      if (!result.rows[0]) throw new NotFoundException('Tenant not found');
+      return this.mapTenant(result.rows[0]);
+    });
   }
 
   async createTenant(data: { name: string; slug: string; settings?: Record<string, unknown> }): Promise<Tenant> {
     if (!SLUG.test(data.slug)) {
       throw new BadRequestException('slug must be 3-40 characters of a-z, 0-9 and -');
     }
-    const client = await this.pool.connect();
-    try {
-      await client.query('BEGIN');
-
+    return this.provision(async (client) => {
       const tenantResult = await client.query(
         `INSERT INTO tenant (name, slug, settings) VALUES ($1, $2, $3) RETURNING *`,
         [data.name, data.slug, JSON.stringify(data.settings || {})],
@@ -51,58 +78,37 @@ export class TenantService {
                 ($1, 'Default incident resolution', 'incident', 'resolution', 2880, $2, '{75,90}')`,
         [tenant.id, calendar.rows[0].id],
       );
-
-      await client.query('COMMIT');
       this.logger.log('Tenant created', { tenantId: tenant.id, name: data.name });
       return this.mapTenant(tenant);
+    });
+  }
+
+  async deleteTenant(tenantId: string): Promise<void> {
+    await this.provision(async (client) => {
+      const result = await client.query(`DELETE FROM tenant WHERE id = $1 RETURNING id`, [tenantId]);
+      if (result.rows.length === 0) {
+        throw new NotFoundException(`Tenant ${tenantId} not found`);
+      }
+    });
+    this.logger.log('Tenant deleted', { tenantId });
+  }
+
+  private async provision<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
+    if (!this.provisioning) {
+      throw new ForbiddenException('Tenant provisioning is disabled on this API (PG_PROVISIONING_USER is not set)');
+    }
+    const client = await this.provisioning.connect();
+    try {
+      await client.query('BEGIN');
+      const result = await fn(client);
+      await client.query('COMMIT');
+      return result;
     } catch (e) {
-      await client.query('ROLLBACK');
+      await client.query('ROLLBACK').catch(() => undefined);
       throw e;
     } finally {
       client.release();
     }
-  }
-
-  async getTenant(tenantId: string): Promise<Tenant | null> {
-    const result = await this.pool.query(`SELECT * FROM tenant WHERE id = $1`, [tenantId]);
-    return result.rows[0] ? this.mapTenant(result.rows[0]) : null;
-  }
-
-  async getTenantBySlug(slug: string): Promise<Tenant | null> {
-    const result = await this.pool.query(`SELECT * FROM tenant WHERE slug = $1`, [slug]);
-    return result.rows[0] ? this.mapTenant(result.rows[0]) : null;
-  }
-
-  async updateTenant(
-    tenantId: string,
-    data: Partial<{ name: string; slug: string; settings: Record<string, unknown> }>,
-  ): Promise<Tenant> {
-    if (data.slug !== undefined && !SLUG.test(data.slug)) {
-      throw new BadRequestException('slug must be 3-40 characters of a-z, 0-9 and -');
-    }
-    const result = await this.pool.query(
-      `UPDATE tenant SET name = COALESCE($2, name), slug = COALESCE($3, slug),
-              settings = COALESCE($4::jsonb, settings)
-        WHERE id = $1 RETURNING *`,
-      [tenantId, data.name ?? null, data.slug ?? null, data.settings ? JSON.stringify(data.settings) : null],
-    );
-    if (result.rows.length === 0) {
-      throw new NotFoundException(`Tenant ${tenantId} not found`);
-    }
-    return this.mapTenant(result.rows[0]);
-  }
-
-  async listTenants(): Promise<Tenant[]> {
-    const result = await this.pool.query(`SELECT * FROM tenant ORDER BY created_at DESC`);
-    return result.rows.map((r) => this.mapTenant(r));
-  }
-
-  async deleteTenant(tenantId: string): Promise<void> {
-    const result = await this.pool.query(`DELETE FROM tenant WHERE id = $1 RETURNING id`, [tenantId]);
-    if (result.rows.length === 0) {
-      throw new NotFoundException(`Tenant ${tenantId} not found`);
-    }
-    this.logger.log('Tenant deleted', { tenantId });
   }
 
   private mapTenant(row: any): Tenant {

@@ -35,6 +35,32 @@ spec:
         prometheus.io/port: "4000"
         prometheus.io/path: "/api/metrics"
     spec:
+      # Applies versioned migrations as the owner role before the API starts. Several pods
+      # may run this at once; the runner serialises on a Postgres advisory lock.
+      initContainers:
+        - name: migrate
+          image: ghcr.io/dramitsinghindia/itsm-backend:latest
+          command: ["node", "dist/db/migrate.js"]
+          env:
+            - name: PG_HOST
+              value: "itsm-postgres"
+            - name: PG_DATABASE
+              value: "itsm"
+            - name: PG_MIGRATION_USER
+              valueFrom:
+                secretKeyRef:
+                  name: itsm-db-secret
+                  key: POSTGRES_USER
+            - name: PG_MIGRATION_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: itsm-db-secret
+                  key: POSTGRES_PASSWORD
+            - name: APP_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: itsm-db-secret
+                  key: APP_DB_PASSWORD
       containers:
         - name: backend
           image: ghcr.io/dramitsinghindia/itsm-backend:latest
@@ -48,16 +74,17 @@ spec:
               value: "5432"
             - name: PG_DATABASE
               value: "itsm"
+            # The API runs as itsm_app (no superuser, no BYPASSRLS), so row-level security applies.
             - name: PG_USER
               valueFrom:
                 secretKeyRef:
                   name: itsm-db-secret
-                  key: POSTGRES_USER
+                  key: APP_DB_USER
             - name: PG_PASSWORD
               valueFrom:
                 secretKeyRef:
                   name: itsm-db-secret
-                  key: POSTGRES_PASSWORD
+                  key: APP_DB_PASSWORD
             - name: REDIS_HOST
               value: "itsm-redis"
             - name: REDIS_PORT

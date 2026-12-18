@@ -11,11 +11,10 @@ Enterprise-grade IT Service Management platform built with:
 
 ```
 itsm-platform/
-├── db/
-│   ├── schema.sql                      # Core PostgreSQL 16+ schema (RLS, SLA, KB, CMDB, Audit)
-│   ├── schema-enterprise-additions.sql # Refresh tokens, notifications, feature flags, retention
-│   └── seed.sql                        # Demo tenant with sample data
 ├── backend/                            # NestJS Application
+│   ├── db/
+│   │   ├── migrations/                 # Versioned SQL: 0001 core schema, 0002 additions, 0003 app role/RLS
+│   │   └── seed.sql                    # Demo tenant with sample data (idempotent)
 │   ├── src/
 │   │   ├── main.ts                     # Bootstrap with security, CORS, Swagger, interceptors
 │   │   ├── app.module.ts               # DI wiring for all modules
@@ -77,7 +76,7 @@ Services will be available at:
 - **Grafana**: http://localhost:3001 (admin/admin)
 - **Prometheus**: http://localhost:9090
 - **Tempo (Tracing)**: http://localhost:3200
-- **PostgreSQL**: localhost:5432 (user: itsm_owner, password: itsm_password, db: itsm)
+- **PostgreSQL**: localhost:5432, db `itsm` (owner `itsm_owner` / `itsm_password`; app role `itsm_app` / `itsm_app_password` by default)
 - **Redis**: localhost:6379
 
 ### Local Development
@@ -96,19 +95,32 @@ cd backend && npm run start:dev
 cd frontend && npm run dev
 ```
 
-### Database Reset
+### Database migrations and roles
+
+Schema changes are versioned SQL files in `backend/db/migrations/NNNN_name.sql`, applied in order by
+`backend/src/db/migrate.ts` (recorded with checksums in `schema_migrations`, serialised by an advisory lock).
+In Docker Compose a one-shot `migrate` service runs before the backend; in Kubernetes it is an init container.
+
+Two database roles are used:
+
+| Role | Used by | Privileges |
+|---|---|---|
+| `itsm_owner` | migrations only | owns the schema |
+| `itsm_app` | the API and workers | no superuser, no `BYPASSRLS`: row-level security enforces tenant isolation, end-user visibility and work-note hiding |
+
+`itsm_worker` is a narrower role the app switches to (`SET LOCAL ROLE`) for the cross-tenant SLA sweep.
+Creating/deleting tenants through the API needs a separate provisioning role (`PG_PROVISIONING_USER`); it is disabled by default.
 
 ```bash
-# Reset database (destroys all data). On an empty volume Postgres runs, in order:
-#   01 schema.sql, 02 schema-enterprise-additions.sql, 03 seed.sql
-docker compose down -v && docker compose up -d
-
-# Bring an existing database up to date (idempotent, additive)
-docker compose exec -T postgres psql -U itsm_owner -d itsm < db/schema-enterprise-additions.sql
-
-# Load the demo data into an existing database (idempotent)
-docker compose exec -T postgres psql -U itsm_owner -d itsm < db/seed.sql
+npm run db:migrate            # apply pending migrations (docker compose)
+npm run db:migrate:status     # list applied / pending
+npm run db:seed               # load demo data (idempotent)
+docker compose down -v && docker compose up -d   # reset everything (destroys all data)
 ```
+
+Rules for new migrations: never edit an applied file (the runner refuses on checksum mismatch);
+add a new `NNNN_*.sql`. Every table with a `tenant_id` column must enable and force RLS, or the
+runner fails the deploy (`app.assert_tenant_rls()`). `npm run test:int` (backend) proves the isolation as `itsm_app`.
 
 ## Features
 

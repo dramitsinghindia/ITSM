@@ -52,7 +52,7 @@ jobs:
           NEXT_TELEMETRY_DISABLED: '1'
 
   database:
-    name: Database - schema and seed apply cleanly
+    name: Database - migrations, seed and row-level security
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -67,20 +67,36 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
+    defaults:
+      run:
+        working-directory: ./backend
     env:
-      PGPASSWORD: itsm_password
+      PG_HOST: localhost
+      PG_DATABASE: itsm
+      PG_MIGRATION_USER: itsm_owner
+      PG_MIGRATION_PASSWORD: itsm_password
+      APP_DB_PASSWORD: ci-app-password
     steps:
       - uses: actions/checkout@v4
 
-      - name: Apply schema, additions and seed (twice, to prove they are idempotent where intended)
-        run: |
-          PSQL="psql -v ON_ERROR_STOP=1 -h localhost -U itsm_owner -d itsm"
-          $PSQL -f db/schema.sql
-          $PSQL -f db/schema-enterprise-additions.sql
-          $PSQL -f db/seed.sql
-          $PSQL -f db/schema-enterprise-additions.sql
-          $PSQL -f db/seed.sql
-          $PSQL -c "SELECT count(*) AS tickets FROM ticket"
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: backend/package-lock.json
+
+      - run: npm ci
+      - run: npm run build
+
+      - name: Migrate a fresh database and load seed data
+        run: npm run migrate -- --seed
+
+      - name: Re-run migrations and seed (must be a no-op)
+        run: npm run migrate -- --seed
+
+      - name: Tenant isolation tests as the application role
+        run: npm run test:int
 
   security-scan:
     name: Security Scan
