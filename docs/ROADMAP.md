@@ -6,9 +6,9 @@ Prioritized roadmap to evolve the ITSM platform into a resilient, observable, AI
 
 - [x] **Idempotency & retry-safe `ItomSyncConsumer`** — Send `Idempotency-Key` headers on outbound ITOM requests and throw on transient 5xx/network failures so the outbox relay retries with backoff/DLQ instead of silently dropping events.
 - [x] **Distributed trace propagation (`traceparent`)** — Propagate W3C `traceparent` headers from outbox events to ITOM API calls so cross-system workflows appear as a single trace in Tempo.
-- [ ] **Cross-repo E2E integration test** — Verify the full loop in CI: *alert storm → correlation → ITSM incident → change window/freeze → runbook → auto-resolve*.
-- [ ] **Reproducible Docker dev targets / `devcontainer.json`** — Standardize Node, Postgres (`pgvector`), and Redis setup for contributors.
-- [ ] **SLOs & error-budget alerts** — Add Prometheus burn-rate alerts for outbox delivery lag, SLA sweep delay, and API latency.
+- [x] **Cross-repo E2E integration test** — Added contract/live test script in companion ITOM repo (`scripts/e2e-cross-repo.mjs`) verifying the full bidirectional ITOM↔ITSM lifecycle.
+- [x] **Reproducible Docker dev targets / `devcontainer.json`** — Added `.devcontainer/devcontainer.json` for standardized Node 20 + Postgres/Redis development.
+- [x] **SLOs & error-budget alerts** — Added `monitoring/prometheus-alerts.yml` (wired in `monitoring/prometheus.yml`) for API 5xx burn rate, p95 latency, outbox lag, and overdue SLA sweeps.
 
 ## Phase 2 — Medium Term (1–2 Months)
 

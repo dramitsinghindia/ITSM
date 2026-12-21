@@ -1,0 +1,54 @@
+groups:
+- name: itsm.slo_burn_rate
+  rules:
+  - alert: ITSMAPIErrorBurnRateCritical
+    expr: |
+      (
+        sum(rate(http_requests_total{status_code=~"5.."}[5m]))
+        /
+        clamp_min(sum(rate(http_requests_total[5m])), 1)
+      ) > 0.02
+      and
+      (
+        sum(rate(http_requests_total{status_code=~"5.."}[1h]))
+        /
+        clamp_min(sum(rate(http_requests_total[1h])), 1)
+      ) > 0.01
+    for: 2m
+    labels:
+      severity: critical
+      slo: availability
+    annotations:
+      summary: "ITSM API 5xx error budget burn rate critical"
+      description: "Multi-window 5m/1h 5xx ratio exceeded 99.9% SLO burn-rate budget."
+
+  - alert: ITSMAPILatencySLOBreach
+    expr: |
+      histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket[5m])) by (le)) > 0.75
+    for: 5m
+    labels:
+      severity: warning
+      slo: latency
+    annotations:
+      summary: "ITSM API p95 latency exceeds 750ms SLO"
+      description: "Inspect PostgreSQL RLS query latency, Redis/BullMQ pressure, or upstream AI providers."
+
+  - alert: ITSMOutboxDeliveryLagHigh
+    expr: itsm_outbox_pending_events > 100
+    for: 5m
+    labels:
+      severity: major
+      slo: outbox_delivery
+    annotations:
+      summary: "ITSM outbox pending backlog exceeds 100 events"
+      description: "Check OutboxRelay workers and downstream ITOM/notification availability."
+
+  - alert: ITSMSLASweepOverdue
+    expr: itsm_sla_overdue_instances > 0
+    for: 2m
+    labels:
+      severity: warning
+      slo: sla_accuracy
+    annotations:
+      summary: "Overdue SLA instances detected"
+      description: "SLA sweep or timer workers are lagging behind scheduled deadlines."
