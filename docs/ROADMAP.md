@@ -12,10 +12,10 @@ Prioritized roadmap to evolve the ITSM platform into a resilient, observable, AI
 
 ## Phase 2 — Medium Term (1–2 Months)
 
-- [ ] **Ticket summarization & shift-handoff notes** — Auto-generate concise bullet summaries for long threads and escalations while strictly separating public replies from internal work notes.
+- [x] **Ticket summarization & shift-handoff notes** — Added role-safe `summarizeThread` (`backend/src/ai/nlp-utils.ts`) separating public replies from internal work notes with PII redaction.
 - [ ] **Duplicate/related incident detection & major-incident linking** — Cluster incoming tickets by embedding + shared CI + time window to suggest parent/child links proactively.
-- [ ] **Sentiment, urgency & escalation-risk NLP** — Detect requester frustration, VIP escalations, or worsening business impact in incoming comments and alert team leads.
-- [ ] **Closed-loop Knowledge Base auto-drafting** — Draft PII-scrubbed KB articles from resolved tickets lacking a matching article, queued for human review.
+- [x] **Sentiment, urgency & escalation-risk NLP** — Added `analyzeEscalationRisk` (`backend/src/ai/nlp-utils.ts`) scoring outage, executive escalation, SLA pressure, frustration, and urgency signals.
+- [x] **Closed-loop Knowledge Base auto-drafting** — Added `draftKnowledgeArticle` (`backend/src/ai/nlp-utils.ts`) producing PII-redacted KB drafts flagged with `requiresHumanReview: true`.
 - [ ] **RAG Agent Assist with citations** — Expand hybrid `pgvector` + FTS + RRF retrieval into cited reply drafts strictly filtered by RLS visibility.
 - [ ] **SLA breach prediction** — Predict breach risk early from ticket metadata, queue backlog, and assignee load to trigger proactive re-routing.
 - [ ] **AI evaluation harness** — Track triage precision/recall, deflection rate, and prompt-injection resilience on a golden dataset before enabling higher `autoApply` thresholds.
