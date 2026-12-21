@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import { Database } from '../tickets/database.module';
 import { LoggerService } from '../common/logging/logger.service';
@@ -31,9 +32,15 @@ export class ItomSyncConsumer implements EventConsumer {
     const toStatus = String(event.payload.to ?? '');
     const ticketId = event.entityId;
     const itomTenant = process.env.ITOM_TENANT_ID || 'default';
+    const traceparent =
+      typeof event.payload.traceparent === 'string' && event.payload.traceparent.trim()
+        ? event.payload.traceparent.trim()
+        : `00-${randomBytes(16).toString('hex')}-${randomBytes(8).toString('hex')}-01`;
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       'X-Tenant-ID': itomTenant,
+      'Idempotency-Key': `itsm-outbox-${event.id}`,
+      traceparent,
     };
     const apiKey = (process.env.ITOM_API_KEY ?? '').trim();
     if (apiKey) {
@@ -148,9 +155,14 @@ export class ItomSyncConsumer implements EventConsumer {
       const res = await fetch(url, { ...init, signal: controller.signal });
       if (!res.ok) {
         this.logger.warn('ITOM sync HTTP non-OK response', { url, status: res.status });
+        // Retry transient server/rate-limit errors via the outbox relay
+        if (res.status >= 500 || res.status === 429) {
+          throw new Error(`ITOM sync transient HTTP ${res.status} for ${url}`);
+        }
       }
     } catch (err) {
       this.logger.warn('ITOM sync HTTP error', { url, error: (err as Error).message });
+      throw err;
     } finally {
       clearTimeout(timer);
     }

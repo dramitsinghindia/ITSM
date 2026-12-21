@@ -3,6 +3,8 @@
 Enterprise-grade IT Service Management platform built with:
 
 > **User Manual**: See [docs/USER_MANUAL.md](docs/USER_MANUAL.md) for the full operational guide, demo credentials, API workflows, ITOM integration, and Docker test commands.
+>
+> **Roadmap**: See [docs/ROADMAP.md](docs/ROADMAP.md) for planned enterprise hardening and AI/NLP features.
 - **Backend**: NestJS + PostgreSQL 16 + Redis + BullMQ
 - **Frontend**: Next.js 14 + React 18 + Tailwind CSS + Radix UI + @dnd-kit
 - **Database**: PostgreSQL 16 with pgvector, pgcrypto, btree_gist, pg_trgm
