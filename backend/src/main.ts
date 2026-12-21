@@ -12,14 +12,49 @@ import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
 
+const WEAK_JWT_SECRETS = new Set([
+  'dev-secret-change-in-production',
+  'dev-secret',
+  'secret',
+  'changeme',
+  'test-secret',
+]);
+
+function validateSecurityEnv() {
+  const isProd = process.env.NODE_ENV === 'production';
+  const allowDev = process.env.ALLOW_DEV_SECRET === 'true';
+  const jwtSecret = (process.env.JWT_SECRET ?? '').trim();
+  if (isProd && !allowDev && (!jwtSecret || jwtSecret.length < 16 || WEAK_JWT_SECRETS.has(jwtSecret))) {
+    throw new Error('Refusing to start in production: JWT_SECRET must be a strong non-default secret (>=16 chars)');
+  }
+}
+
 async function bootstrap() {
+  validateSecurityEnv();
   const app = await NestFactory.create(AppModule, { bufferLogs: true });
   const logger = await app.resolve(LoggerService);
   app.useLogger(logger);
   app.enableShutdownHooks();
 
   // Security
-  app.use(helmet());
+  const swaggerEnabled = process.env.ENABLE_SWAGGER !== 'false';
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          scriptSrc: swaggerEnabled ? ["'self'", "'unsafe-inline'"] : ["'self'"],
+          styleSrc: ["'self'", "'unsafe-inline'"],
+          imgSrc: ["'self'", 'data:'],
+          connectSrc: ["'self'"],
+          objectSrc: ["'none'"],
+          frameAncestors: ["'none'"],
+          baseUri: ["'self'"],
+        },
+      },
+      referrerPolicy: { policy: 'no-referrer' },
+    }),
+  );
   // Refresh tokens travel in an httpOnly cookie.
   app.use(cookieParser());
 
@@ -28,8 +63,12 @@ async function bootstrap() {
   app.use(correlationIdMiddleware.use.bind(correlationIdMiddleware));
 
   // CORS
+  const rawOrigins = (process.env.FRONTEND_URL || 'http://localhost:3000')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
   app.enableCors({
-    origin: process.env.FRONTEND_URL || 'http://localhost:3000',
+    origin: rawOrigins.length === 1 ? rawOrigins[0] : rawOrigins,
     credentials: true,
   });
 

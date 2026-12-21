@@ -69,6 +69,11 @@ services:
       NODE_ENV: production
       LOG_LEVEL: info
       JWT_SECRET: ${JWT_SECRET:-dev-secret-change-in-production}
+      ALLOW_DEV_SECRET: ${ALLOW_DEV_SECRET:-true}
+      ITOM_PIPELINE_URL: ${ITOM_PIPELINE_URL:-http://host.docker.internal:8080}
+      ITOM_ORCHESTRATOR_URL: ${ITOM_ORCHESTRATOR_URL:-http://host.docker.internal:8081}
+      ITOM_API_KEY: ${ITOM_API_KEY:-}
+      ITOM_TENANT_ID: ${ITOM_TENANT_ID:-default}
       ENABLE_SWAGGER: "true"
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}
@@ -151,6 +156,16 @@ services:
     ports:
       - "3100:3100"
     command: [ "-config.file=/etc/loki/local-config.yaml" ]
+
+  promtail:
+    image: grafana/promtail:2.9.0
+    command: [ "-config.file=/etc/promtail/config.yml" ]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./monitoring/promtail-config.yml:/etc/promtail/config.yml:ro
+    depends_on:
+      - loki
+    restart: unless-stopped
 
 volumes:
   pgdata:

@@ -1,6 +1,8 @@
 # ITSM Platform
 
 Enterprise-grade IT Service Management platform built with:
+
+> **User Manual**: See [docs/USER_MANUAL.md](docs/USER_MANUAL.md) for the full operational guide, demo credentials, API workflows, ITOM integration, and Docker test commands.
 - **Backend**: NestJS + PostgreSQL 16 + Redis + BullMQ
 - **Frontend**: Next.js 14 + React 18 + Tailwind CSS + Radix UI + @dnd-kit
 - **Database**: PostgreSQL 16 with pgvector, pgcrypto, btree_gist, pg_trgm
@@ -301,7 +303,10 @@ See `.env.example` for all options. Key production variables:
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `JWT_SECRET` | Signing key for access/refresh tokens | `dev-secret-change-in-production` |
+| `JWT_SECRET` | Signing key for access/refresh tokens (rejected in prod if default) | `dev-secret-change-in-production` |
+| `ALLOW_DEV_SECRET` | Allow default JWT secret in local dev Compose only | `false` |
+| `ITOM_PIPELINE_URL` | ITOM Go alert pipeline base URL for Change->Maintenance sync | (empty) |
+| `ITOM_ORCHESTRATOR_URL` | ITOM TS orchestrator URL for blast-radius collision & catalog runs | (empty) |
 | `JWT_EXPIRES_IN` | Access token TTL | `15m` |
 | `JWT_REFRESH_EXPIRES_IN` | Refresh token TTL | `7d` |
 | `OIDC_ISSUER` | OIDC issuer URL (e.g. Azure AD) | (empty) |

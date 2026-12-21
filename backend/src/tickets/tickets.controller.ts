@@ -169,10 +169,24 @@ export class TicketsController {
     });
   }
 
+  /** Recent Change lookup for ITOM correlation RCA weighting. */
+  @Get('changes/recent')
+  @Permissions('tickets:read')
+  async recentChanges(@Query('ci_id') ciId: string, @Query('since') since: string, @CurrentUser() user: User) {
+    return this.ticketsService.recentChangeCheck(actorOf(user), ciId, since);
+  }
+
   @Get(':id')
   @Permissions('tickets:read')
   async getTicket(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: User) {
     return this.ticketsService.getTicket(actorOf(user), id);
+  }
+
+  /** Pre-CAB collision check joining ITSM freeze/change windows with ITOM service blast radius. */
+  @Get(':id/change-collisions')
+  @Permissions('tickets:read')
+  async getChangeCollisions(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: User) {
+    return this.ticketsService.checkChangeCollisions(actorOf(user), id);
   }
 
   @Get(':id/activity')

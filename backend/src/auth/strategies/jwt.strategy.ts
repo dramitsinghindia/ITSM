@@ -13,6 +13,12 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
     private readonly authService: AuthService,
     config: ConfigService,
   ) {
+    const secret = config.get<string>('JWT_SECRET');
+    const isProd = config.get<string>('NODE_ENV') === 'production';
+    const allowDev = config.get<string>('ALLOW_DEV_SECRET') === 'true';
+    if (isProd && !allowDev && (!secret || secret.length < 16 || secret === 'dev-secret-change-in-production')) {
+      throw new Error('JWT_SECRET must be configured with a strong non-default value in production');
+    }
     super({
       jwtFromRequest: ExtractJwt.fromExtractors([
         ExtractJwt.fromAuthHeaderAsBearerToken(),
@@ -21,7 +27,7 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
         (req) => (req?.path?.endsWith('/tickets/stream') ? (req.query?.access_token as string) ?? null : null),
       ]),
       ignoreExpiration: false,
-      secretOrKey: config.get('JWT_SECRET') || 'dev-secret-change-in-production',
+      secretOrKey: secret || 'dev-secret-change-in-production',
     });
     this.logger = new LoggerService(JwtStrategy.name);
   }

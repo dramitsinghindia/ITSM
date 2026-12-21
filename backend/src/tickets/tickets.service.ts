@@ -408,6 +408,136 @@ export class TicketsService {
     });
   }
 
+  /** Checks for recent changes affecting a CI (used by ITOM ChangeLookup). */
+  async recentChangeCheck(actor: Actor, ciId?: string, sinceIso?: string) {
+    const sinceDate = sinceIso ? new Date(sinceIso) : new Date(Date.now() - 4 * 3_600_000);
+    const cutoff = Number.isNaN(sinceDate.getTime()) ? new Date(Date.now() - 4 * 3_600_000) : sinceDate;
+    return this.run(actor, async (tx) => {
+      const { rows } = await tx.query(
+        `SELECT t.id, t.number, t.title, t.status, t.updated_at, ci.name AS ci_name
+           FROM ticket t
+           LEFT JOIN ticket_ci tc ON tc.tenant_id = t.tenant_id AND tc.ticket_id = t.id
+           LEFT JOIN config_item ci ON ci.tenant_id = tc.tenant_id AND ci.id = tc.ci_id
+          WHERE t.tenant_id = current_setting('app.tenant_id')::uuid
+            AND t.type = 'change'
+            AND t.updated_at >= $1
+            AND t.status IN ('in_progress', 'resolved', 'closed')
+          ORDER BY t.updated_at DESC
+          LIMIT 50`,
+        [cutoff.toISOString()],
+      );
+      const needle = (ciId || '').trim().toLowerCase();
+      const matching = rows.filter((r: any) => {
+        if (!needle) return true;
+        const ciName = String(r.ci_name || '').toLowerCase();
+        const title = String(r.title || '').toLowerCase();
+        return ciName === needle || title.includes(needle);
+      });
+      return {
+        changed: matching.length > 0,
+        ci_id: ciId || null,
+        since: cutoff.toISOString(),
+        changes: matching.map((r: any) => ({
+          id: r.id,
+          number: r.number,
+          title: r.title,
+          status: r.status,
+          ci: r.ci_name,
+          updatedAt: r.updated_at,
+        })),
+      };
+    });
+  }
+
+  /**
+   * Pre-CAB collision check: compares a change ticket's target CIs, overlapping
+   * scheduled changes/freezes in PostgreSQL, and ITOM live service blast radius.
+   */
+  async checkChangeCollisions(actor: Actor, ticketId: string) {
+    return this.run(actor, async (tx) => {
+      const ticket = await this.load(tx, actor, ticketId);
+      const ciRes = await tx.query(
+        `SELECT ci.id, ci.name, ci.environment, ci.criticality
+           FROM ticket_ci tc
+           JOIN config_item ci ON ci.tenant_id = tc.tenant_id AND ci.id = tc.ci_id
+          WHERE tc.tenant_id = current_setting('app.tenant_id')::uuid AND tc.ticket_id = $1`,
+        [ticketId],
+      );
+      const changeRes = await tx.query(
+        `SELECT cd.risk_level, cd.planned_window,
+                lower(cd.planned_window) AS win_start, upper(cd.planned_window) AS win_end
+           FROM change_detail cd
+          WHERE cd.tenant_id = current_setting('app.tenant_id')::uuid AND cd.ticket_id = $1`,
+        [ticketId],
+      );
+      const freezes = await tx.query(
+        `SELECT id, name, period::text AS period
+           FROM change_freeze
+          WHERE tenant_id = current_setting('app.tenant_id')::uuid
+            AND period && COALESCE($1::tstzrange, tstzrange(now(), now() + interval '2 hours'))`,
+        [changeRes.rows[0]?.planned_window ?? null],
+      );
+      const overlappingChanges = await tx.query(
+        `SELECT t.id, t.number, t.title, t.status, cd.risk_level
+           FROM change_detail cd
+           JOIN ticket t ON t.tenant_id = cd.tenant_id AND t.id = cd.ticket_id
+          WHERE cd.tenant_id = current_setting('app.tenant_id')::uuid
+            AND t.id <> $1
+            AND t.status IN ('new', 'assigned', 'in_progress')
+            AND ($2::tstzrange IS NULL OR cd.planned_window && $2::tstzrange)
+          LIMIT 25`,
+        [ticketId, changeRes.rows[0]?.planned_window ?? null],
+      );
+
+      const targetCis: string[] = ciRes.rows.map((r: any) => String(r.name));
+      if (targetCis.length === 0) {
+        const m = ticket.title.match(/\b(db-orders|ci-db|ci-api|ci-web|app-cart|app-pay|svc-checkout|redis-session)\b/i);
+        if (m) targetCis.push(m[1].toLowerCase());
+      }
+
+      const blastRadius: Array<{ service: string; ciId: string; impacted: unknown }> = [];
+      const orchUrl = (process.env.ITOM_ORCHESTRATOR_URL ?? '').replace(/\/$/, '');
+      if (orchUrl && targetCis.length > 0) {
+        const headers: Record<string, string> = { 'X-Tenant-ID': process.env.ITOM_TENANT_ID || 'default' };
+        if (process.env.ITOM_API_KEY) headers['X-API-Key'] = process.env.ITOM_API_KEY;
+        try {
+          const svcRes = await fetch(`${orchUrl}/v1/services`, { headers, signal: AbortSignal.timeout(2500) });
+          if (svcRes.ok) {
+            const body = (await svcRes.json()) as { data?: { services?: string[] }; services?: string[] };
+            const services = body.services ?? body.data?.services ?? [];
+            for (const svc of services) {
+              for (const ci of targetCis) {
+                const brRes = await fetch(
+                  `${orchUrl}/v1/services/${encodeURIComponent(svc)}/blast-radius?ci_id=${encodeURIComponent(ci)}`,
+                  { headers, signal: AbortSignal.timeout(2500) },
+                );
+                if (brRes.ok) {
+                  const br = await brRes.json();
+                  blastRadius.push({ service: svc, ciId: ci, impacted: br });
+                }
+              }
+            }
+          }
+        } catch {
+          // Non-fatal if ITOM orchestrator is unreachable during local dev
+        }
+      }
+
+      const hasFreeze = freezes.rows.length > 0;
+      const hasOverlap = overlappingChanges.rows.length > 0;
+      const collisionRisk = hasFreeze ? 'high' : hasOverlap || blastRadius.length > 0 ? 'medium' : 'low';
+      return {
+        ticketId: ticket.id,
+        number: ticket.number,
+        targetCis,
+        collisionRisk,
+        activeFreezes: freezes.rows,
+        overlappingChanges: overlappingChanges.rows,
+        itomBlastRadius: blastRadius,
+      };
+    });
+  }
+
   // ------------------------------------------------------------ internals --
 
   /** Outbox row in the caller's transaction: published by the relay only if this commits. */

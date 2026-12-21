@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { NotificationModule } from '../notification/notification.module';
 import { ChatConsumer, EmailConsumer, EventNotifications, InAppConsumer, LiveConsumer } from './consumers';
+import { ItomSyncConsumer } from './itom-sync.consumer';
 import { LiveUpdatesService } from './live-updates.service';
 import { OutboxAdminController } from './outbox-admin.controller';
 import { OutboxRelayService } from './outbox-relay.service';
@@ -22,10 +23,11 @@ import { EVENT_CONSUMERS, EventConsumer } from './types';
     ChatConsumer,
     EmailConsumer,
     LiveConsumer,
+    ItomSyncConsumer,
     {
       provide: EVENT_CONSUMERS,
       useFactory: (...consumers: EventConsumer[]) => consumers,
-      inject: [InAppConsumer, ChatConsumer, EmailConsumer, LiveConsumer],
+      inject: [InAppConsumer, ChatConsumer, EmailConsumer, LiveConsumer, ItomSyncConsumer],
     },
     OutboxRelayService,
   ],

@@ -16,10 +16,18 @@ import { LoggerModule } from '../common/logging/logger.module';
     PassportModule.register({ defaultStrategy: 'jwt' }),
     JwtModule.registerAsync({
       imports: [ConfigModule],
-      useFactory: async (config: ConfigService) => ({
-        secret: config.get('JWT_SECRET') || 'dev-secret-change-in-production',
-        signOptions: { expiresIn: config.get('JWT_EXPIRES_IN') || '15m' },
-      }),
+      useFactory: async (config: ConfigService) => {
+        const secret = config.get<string>('JWT_SECRET');
+        const isProd = config.get<string>('NODE_ENV') === 'production';
+        const allowDev = config.get<string>('ALLOW_DEV_SECRET') === 'true';
+        if (isProd && !allowDev && (!secret || secret.length < 16 || secret === 'dev-secret-change-in-production')) {
+          throw new Error('JWT_SECRET must be set to a strong non-default secret in production');
+        }
+        return {
+          secret: secret || 'dev-secret-change-in-production',
+          signOptions: { expiresIn: config.get('JWT_EXPIRES_IN') || '15m' },
+        };
+      },
       inject: [ConfigService],
     }),
   ],
