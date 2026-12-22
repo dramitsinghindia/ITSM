@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Flame, Lock, Sparkles } from 'lucide-react';
+import { Check, Copy, Flame, Lock, Sparkles } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -15,6 +15,14 @@ import { Activity, STATUS_LABEL, TRANSITIONS, Ticket, TicketStatus } from '@/lib
 import { SlaBadge } from './sla-badge';
 import { PriorityPill } from './ticket-board';
 
+const QUICK_MACROS = [
+  { label: 'Investigating', text: 'We have acknowledged this issue and are actively investigating.', internal: false },
+  { label: 'Need details', text: 'Could you share the exact timestamp and any error message you observed?', internal: false },
+  { label: 'Root cause note', text: 'Internal triage: correlated downstream dependency latency; verifying mitigation.', internal: true },
+  { label: 'Resolved', text: 'Mitigation has been applied and service health is verified. Let us know if anything persists.', internal: false },
+];
+
+const WORKFLOW_STAGES: TicketStatus[] = ['new', 'assigned', 'in_progress', 'resolved', 'closed'];
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div>
@@ -40,6 +48,7 @@ export function TicketDrawer({
   const [draft, setDraft] = useState('');
   const [internal, setInternal] = useState(true);
   const [sending, setSending] = useState(false);
+  const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const ticketId = ticket?.id ?? null;
 
@@ -85,7 +94,19 @@ export function TicketDrawer({
             <SheetHeader className="space-y-2 border-b px-6 py-4 text-left">
               <div className="flex flex-wrap items-center gap-2">
                 <PriorityPill priority={ticket.priority} />
-                <span className="font-mono text-sm text-muted-foreground">{ticket.number}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(ticket.number);
+                    setCopied(true);
+                    setTimeout(() => setCopied(false), 1500);
+                  }}
+                  className="inline-flex items-center gap-1 font-mono text-sm text-muted-foreground hover:text-foreground"
+                  title="Copy ticket number"
+                >
+                  {ticket.number}
+                  {copied ? <Check className="h-3 w-3 text-green-600" /> : <Copy className="h-3 w-3" />}
+                </button>
                 <Badge variant="outline">{STATUS_LABEL[ticket.status]}</Badge>
                 {ticket.isMajor && (
                   <Badge variant="destructive" className="gap-1">
@@ -96,6 +117,23 @@ export function TicketDrawer({
               </div>
               <SheetTitle className="text-lg leading-snug">{ticket.title}</SheetTitle>
               <SheetDescription className="sr-only">Details and activity for {ticket.number}</SheetDescription>
+              <div className="flex items-center gap-1 pt-1">
+                {WORKFLOW_STAGES.map((st, idx) => {
+                  const activeIdx = WORKFLOW_STAGES.indexOf(ticket.status);
+                  const reached = activeIdx >= idx;
+                  return (
+                    <div key={st} className="flex-1 flex items-center gap-1">
+                      <div
+                        className={cn(
+                          'h-1.5 flex-1 rounded-full transition-colors',
+                          reached ? 'bg-primary' : 'bg-muted',
+                        )}
+                        title={STATUS_LABEL[st]}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
               <div className="flex flex-wrap gap-2 pt-1">
                 {TRANSITIONS[ticket.status].map((to) => (
                   <Button key={to} size="sm" variant={to === 'resolved' ? 'default' : 'outline'} onClick={() => onTransition(ticket, to)}>
@@ -165,6 +203,22 @@ export function TicketDrawer({
 
             <footer className="space-y-2 border-t px-6 py-3">
               {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] text-muted-foreground">Quick fill:</span>
+                {QUICK_MACROS.map((m) => (
+                  <button
+                    key={m.label}
+                    type="button"
+                    onClick={() => {
+                      setDraft(m.text);
+                      setInternal(m.internal);
+                    }}
+                    className="rounded border bg-muted/40 px-2 py-0.5 text-[11px] hover:border-primary hover:text-primary transition"
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
               <Textarea
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}

@@ -1,8 +1,9 @@
 'use client';
 
-import { useEffect, useCallback, useMemo, useState } from 'react';
+import { useEffect, useCallback, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { KanbanSquare, List, LogOut, Plus, RefreshCw, Search } from 'lucide-react';
+import { KanbanSquare, Keyboard, LayoutDashboard, List, LogOut, Plus, RefreshCw, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -20,6 +21,7 @@ import { useAuth } from '@/lib/auth-context';
 import { STATUS_LABEL, Ticket, TicketStatus } from '@/lib/types';
 
 type View = 'board' | 'list';
+type QuickFilter = 'all' | 'high' | 'sla_risk' | 'triage';
 
 const QUEUES = [
   { id: 'my-groups', label: "My groups' queue" },
@@ -53,8 +55,11 @@ function AgentWorkspace() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  const [quickFilter, setQuickFilter] = useState<QuickFilter>('all');
+  const [showShortcuts, setShowShortcuts] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const now = useNow();
 
   const load = useCallback(async () => {
@@ -71,6 +76,35 @@ function AgentWorkspace() {
 
   useEffect(() => {
     void load();
+  }, [load]);
+
+  // Productivity shortcuts: '/' focus search, 'n' new ticket, 'r' refresh, '?' help, 'Esc' close
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      const inInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+      if (e.key === 'Escape') {
+        setShowShortcuts(false);
+        setSelectedId(null);
+        return;
+      }
+      if (inInput) return;
+      if (e.key === '/') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      } else if (e.key.toLowerCase() === 'n') {
+        e.preventDefault();
+        setCreating(true);
+      } else if (e.key.toLowerCase() === 'r') {
+        e.preventDefault();
+        void load();
+      } else if (e.key === '?') {
+        e.preventDefault();
+        setShowShortcuts((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
   }, [load]);
 
   // Live updates: the server signals "a ticket changed" / "you have a notification"
@@ -115,6 +149,15 @@ function AgentWorkspace() {
     }
   }, []);
 
+  // Support deep links like /workspace?ticket=<id> or /workspace?new=1
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const tid = params.get('ticket');
+    if (tid) void openTicket(tid);
+    if (params.get('new') === '1') setCreating(true);
+  }, [openTicket]);
+
   useEffect(() => {
     if (!notice) return;
     const t = setTimeout(() => setNotice(null), 5000);
@@ -152,9 +195,18 @@ function AgentWorkspace() {
 
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return tickets;
-    return tickets.filter((t) => t.number.toLowerCase().includes(q) || t.title.toLowerCase().includes(q) || t.requester.name.toLowerCase().includes(q));
-  }, [tickets, search]);
+    return tickets.filter((t) => {
+      if (quickFilter === 'high' && t.priority > 2) return false;
+      if (quickFilter === 'triage' && (!t.aiTriage || t.aiTriage.source === 'none' || t.aiTriage.applied)) return false;
+      if (quickFilter === 'sla_risk') {
+        if (!t.sla || now <= 0) return false;
+        const tone = slaTone(t.sla, now);
+        if (tone !== 'breached' && tone !== 'critical' && tone !== 'warn') return false;
+      }
+      if (!q) return true;
+      return t.number.toLowerCase().includes(q) || t.title.toLowerCase().includes(q) || t.requester.name.toLowerCase().includes(q);
+    });
+  }, [tickets, search, quickFilter, now]);
 
   const counts = useMemo(() => {
     let breached = 0;
@@ -188,8 +240,11 @@ function AgentWorkspace() {
       <div className="flex h-dvh flex-col gap-3 p-4">
         <header className="flex flex-wrap items-center gap-3">
           <h1 className="text-xl font-semibold">Agent workspace</h1>
+          <Link href="/dashboard" className="inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition">
+            <LayoutDashboard className="h-3.5 w-3.5" aria-hidden /> Dashboard
+          </Link>
           <Select value={queue} onValueChange={setQueue}>
-            <SelectTrigger className="w-52" aria-label="Queue"><SelectValue /></SelectTrigger>
+            <SelectTrigger className="w-48" aria-label="Queue"><SelectValue /></SelectTrigger>
             <SelectContent>
               {QUEUES.map((q) => (
                 <SelectItem key={q.id} value={q.id}>{q.label}</SelectItem>
@@ -198,7 +253,25 @@ function AgentWorkspace() {
           </Select>
           <div className="relative">
             <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" aria-hidden />
-            <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Filter by number, title, requester" className="w-72 pl-8" aria-label="Filter tickets" />
+            <Input ref={searchInputRef} value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Filter (/ to focus)…" className="w-64 pl-8" aria-label="Filter tickets" />
+          </div>
+          <div className="flex items-center gap-1">
+            {([
+              { id: 'all', label: 'All' },
+              { id: 'high', label: 'P1/P2' },
+              { id: 'sla_risk', label: 'SLA risk' },
+              { id: 'triage', label: 'AI triage' },
+            ] as const).map((chip) => (
+              <button
+                key={chip.id}
+                onClick={() => setQuickFilter(chip.id)}
+                className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
+                  quickFilter === chip.id ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                {chip.label}
+              </button>
+            ))}
           </div>
           <p className="text-sm text-muted-foreground" aria-live="polite">
             {visible.length} open
@@ -206,10 +279,13 @@ function AgentWorkspace() {
             {counts.atRisk > 0 && <span className="ml-2 font-medium text-amber-600">{counts.atRisk} at risk</span>}
           </p>
           <div className="ml-auto flex items-center gap-2">
-            <Button size="sm" onClick={() => setCreating(true)} className="gap-1.5">
+            <Button size="sm" onClick={() => setCreating(true)} className="gap-1.5" title="Shortcut: N">
               <Plus className="h-4 w-4" aria-hidden /> New ticket
             </Button>
-            <Button variant="ghost" size="icon" onClick={() => void load()} aria-label="Refresh queue" disabled={loading}>
+            <Button variant="ghost" size="icon" onClick={() => setShowShortcuts((v) => !v)} aria-label="Keyboard shortcuts" title="Shortcuts (?)">
+              <Keyboard className="h-4 w-4" aria-hidden />
+            </Button>
+            <Button variant="ghost" size="icon" onClick={() => void load()} aria-label="Refresh queue" disabled={loading} title="Shortcut: R">
               <RefreshCw className={loading ? 'h-4 w-4 animate-spin' : 'h-4 w-4'} aria-hidden />
             </Button>
             <Tabs value={view} onValueChange={(v) => setView(v as View)}>
@@ -225,6 +301,16 @@ function AgentWorkspace() {
             </Button>
           </div>
         </header>
+
+        {showShortcuts && (
+          <div className="rounded-md border bg-muted/40 px-3 py-2 text-xs text-muted-foreground flex flex-wrap items-center gap-4">
+            <span className="font-semibold text-foreground">Shortcuts:</span>
+            <span><kbd className="px-1.5 py-0.5 rounded border bg-background">/</kbd> Filter</span>
+            <span><kbd className="px-1.5 py-0.5 rounded border bg-background">N</kbd> New ticket</span>
+            <span><kbd className="px-1.5 py-0.5 rounded border bg-background">R</kbd> Refresh</span>
+            <span><kbd className="px-1.5 py-0.5 rounded border bg-background">Esc</kbd> Close drawer</span>
+          </div>
+        )}
 
         {notice && <p role="status" className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">{notice}</p>}
 
