@@ -182,3 +182,50 @@ INSERT INTO retention_policy (tenant_id, table_name, retention_days, enabled) VA
   ('00000000-0000-0000-0000-000000000001', 'notification_log', 90, true),
   ('00000000-0000-0000-0000-000000000001', 'in_app_notification', 30, true)
 ON CONFLICT DO NOTHING;
+
+-- System principal (owner of automatically mined problems) --------------------
+INSERT INTO app_user (id, tenant_id, email, display_name, roles, attributes) VALUES
+  ('10000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000001',
+   'system@acme.com', 'System Automation', '{end_user}', '{"kind":"system"}')
+ON CONFLICT DO NOTHING;
+
+-- Service catalog items (Phase 3: NL service request router) -----------------
+INSERT INTO catalog_item (id, tenant_id, category_id, name, description, form_schema, ui_schema, approval_chain, fulfillment_group_id) VALUES
+  ('b1000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000001', 'b0000000-0000-0000-0000-000000000001',
+   'New Laptop Request', 'Request a new laptop or desktop for a new hire or replacement',
+   '{"type":"object","properties":{"ci_id":{"type":"string"},"request_text":{"type":"string"}}}', '{}',
+   '[{"stage":1,"role":"manager"}]',
+   (SELECT id FROM assignment_group WHERE tenant_id = '00000000-0000-0000-0000-000000000001' AND name = 'Service Desk')),
+  ('b1000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000001', 'b0000000-0000-0000-0000-000000000003',
+   'VPN Password Reset', 'Reset your VPN password or request VPN access',
+   '{"type":"object","properties":{"request_text":{"type":"string"}}}', '{}', '[]',
+   (SELECT id FROM assignment_group WHERE tenant_id = '00000000-0000-0000-0000-000000000001' AND name = 'Service Desk')),
+  ('b1000000-0000-0000-0000-000000000003', '00000000-0000-0000-0000-000000000001', 'b0000000-0000-0000-0000-000000000002',
+   'Software License Request', 'Request or upgrade a software license',
+   '{"type":"object","properties":{"request_text":{"type":"string"}}}', '{}',
+   '[{"stage":1,"role":"manager"}]',
+   (SELECT id FROM assignment_group WHERE tenant_id = '00000000-0000-0000-0000-000000000001' AND name = 'Applications'))
+ON CONFLICT DO NOTHING;
+
+-- Recurring monitoring incidents for the same CI (Phase 3: problem mining) ---
+INSERT INTO ticket (id, tenant_id, type, title, description, status, impact, urgency, category, category_id,
+                    requester_id, assignment_group_id, channel) VALUES
+  ('d1000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000001', 'incident',
+   'Disk space alert: /var at 91% on MAIL-SRV-01',
+   'Monitoring alert: filesystem /var is at 91% capacity on MAIL-SRV-01', 'new', 2, 2, 'infrastructure', NULL,
+   '55555555-5555-5555-5555-555555555555', (SELECT id FROM assignment_group WHERE tenant_id = '00000000-0000-0000-0000-000000000001' AND name = 'Infrastructure'), 'monitoring'),
+  ('d1000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000001', 'incident',
+   'Disk space alert: /var at 93% on MAIL-SRV-01',
+   'Monitoring alert: filesystem /var is at 93% capacity on MAIL-SRV-01', 'new', 2, 2, 'infrastructure', NULL,
+   '55555555-5555-5555-5555-555555555555', (SELECT id FROM assignment_group WHERE tenant_id = '00000000-0000-0000-0000-000000000001' AND name = 'Infrastructure'), 'monitoring'),
+  ('d1000000-0000-0000-0000-000000000003', '00000000-0000-0000-0000-000000000001', 'incident',
+   'Disk space alert: /var at 95% on MAIL-SRV-01',
+   'Monitoring alert: filesystem /var is at 95% capacity on MAIL-SRV-01', 'new', 2, 2, 'infrastructure', NULL,
+   '55555555-5555-5555-5555-555555555555', (SELECT id FROM assignment_group WHERE tenant_id = '00000000-0000-0000-0000-000000000001' AND name = 'Infrastructure'), 'monitoring')
+ON CONFLICT DO NOTHING;
+
+INSERT INTO ticket_ci (tenant_id, ticket_id, ci_id, role) VALUES
+  ('00000000-0000-0000-0000-000000000001', 'd1000000-0000-0000-0000-000000000001', '81000000-0000-0000-0000-000000000001', 'affected'),
+  ('00000000-0000-0000-0000-000000000001', 'd1000000-0000-0000-0000-000000000002', '81000000-0000-0000-0000-000000000001', 'affected'),
+  ('00000000-0000-0000-0000-000000000001', 'd1000000-0000-0000-0000-000000000003', '81000000-0000-0000-0000-000000000001', 'affected')
+ON CONFLICT DO NOTHING;

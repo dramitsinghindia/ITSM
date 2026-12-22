@@ -272,6 +272,13 @@ export class DrDrillsService {
     execution.completedAt = new Date().toISOString();
     execution.durationMs = Date.now() - overallStart;
 
+    // A cancelled drill stays cancelled; don't overwrite it with pass/fail.
+    if (execution.status === 'cancelled') {
+      execution.passed = false;
+      await this.emitAuditEvent(execution).catch(() => undefined);
+      return;
+    }
+
     // Calculate RTO/RPO achieved
     const recoveryPhase = execution.results.find((r) => r.phase === 'recovery_verification');
     if (recoveryPhase) {
@@ -282,46 +289,46 @@ export class DrDrillsService {
     execution.passed = execution.results.every((r) => r.success || !this.getPhasesForType(definition.type).find((p) => p.name === r.phase)?.required);
     execution.status = execution.passed ? 'completed' : 'failed';
 
-    // Emit audit event
-    await this.emitAuditEvent(execution);
+    // Emit audit event without turning a completed drill into a failed one.
+    await this.emitAuditEvent(execution).catch(() => undefined);
   }
 
   private getPhasesForType(type: DrillType): Array<{ name: string; required: boolean; fn: (e: DrillExecution, d: DrillDefinition, r: DrillPhaseResult) => Promise<void> }> {
     switch (type) {
       case 'pg_failover':
         return [
-          { name: 'baseline_health', required: true, fn: this.phaseBaselineHealth },
-          { name: 'promote_replica', required: true, fn: this.phasePromoteReplica },
-          { name: 'verify_app_reconnect', required: true, fn: this.phaseVerifyAppReconnect },
-          { name: 'recovery_verification', required: true, fn: this.phaseRecoveryVerification },
-          { name: 'rollback', required: false, fn: this.phaseRollback },
+          { name: 'baseline_health', required: true, fn: (e, d, r) => this.phaseBaselineHealth(e, d, r) },
+          { name: 'promote_replica', required: true, fn: (e, d, r) => this.phasePromoteReplica(e, d, r) },
+          { name: 'verify_app_reconnect', required: true, fn: (e, d, r) => this.phaseVerifyAppReconnect(e, d, r) },
+          { name: 'recovery_verification', required: true, fn: (e, d, r) => this.phaseRecoveryVerification(e, d, r) },
+          { name: 'rollback', required: false, fn: (e, d, r) => this.phaseRollback(e, d, r) },
         ];
       case 'pg_pitr':
         return [
-          { name: 'baseline_health', required: true, fn: this.phaseBaselineHealth },
-          { name: 'create_pitr_target', required: true, fn: this.phaseCreatePitrTarget },
-          { name: 'restore_pitr', required: true, fn: this.phaseRestorePitr },
-          { name: 'verify_data_integrity', required: true, fn: this.phaseVerifyDataIntegrity },
-          { name: 'recovery_verification', required: true, fn: this.phaseRecoveryVerification },
+          { name: 'baseline_health', required: true, fn: (e, d, r) => this.phaseBaselineHealth(e, d, r) },
+          { name: 'create_pitr_target', required: true, fn: (e, d, r) => this.phaseCreatePitrTarget(e, d, r) },
+          { name: 'restore_pitr', required: true, fn: (e, d, r) => this.phaseRestorePitr(e, d, r) },
+          { name: 'verify_data_integrity', required: true, fn: (e, d, r) => this.phaseVerifyDataIntegrity(e, d, r) },
+          { name: 'recovery_verification', required: true, fn: (e, d, r) => this.phaseRecoveryVerification(e, d, r) },
         ];
       case 'redis_failover':
         return [
-          { name: 'baseline_health', required: true, fn: this.phaseBaselineHealth },
-          { name: 'trigger_failover', required: true, fn: this.phaseTriggerRedisFailover },
-          { name: 'verify_app_reconnect', required: true, fn: this.phaseVerifyAppReconnect },
-          { name: 'recovery_verification', required: true, fn: this.phaseRecoveryVerification },
+          { name: 'baseline_health', required: true, fn: (e, d, r) => this.phaseBaselineHealth(e, d, r) },
+          { name: 'trigger_failover', required: true, fn: (e, d, r) => this.phaseTriggerRedisFailover(e, d, r) },
+          { name: 'verify_app_reconnect', required: true, fn: (e, d, r) => this.phaseVerifyAppReconnect(e, d, r) },
+          { name: 'recovery_verification', required: true, fn: (e, d, r) => this.phaseRecoveryVerification(e, d, r) },
         ];
       case 'app_degradation':
         return [
-          { name: 'baseline_health', required: true, fn: this.phaseBaselineHealth },
-          { name: 'inject_failure', required: true, fn: this.phaseInjectFailure },
-          { name: 'verify_graceful_degradation', required: true, fn: this.phaseVerifyGracefulDegradation },
-          { name: 'recovery_verification', required: true, fn: this.phaseRecoveryVerification },
+          { name: 'baseline_health', required: true, fn: (e, d, r) => this.phaseBaselineHealth(e, d, r) },
+          { name: 'inject_failure', required: true, fn: (e, d, r) => this.phaseInjectFailure(e, d, r) },
+          { name: 'verify_graceful_degradation', required: true, fn: (e, d, r) => this.phaseVerifyGracefulDegradation(e, d, r) },
+          { name: 'recovery_verification', required: true, fn: (e, d, r) => this.phaseRecoveryVerification(e, d, r) },
         ];
       default:
         return [
-          { name: 'baseline_health', required: true, fn: this.phaseBaselineHealth },
-          { name: 'recovery_verification', required: true, fn: this.phaseRecoveryVerification },
+          { name: 'baseline_health', required: true, fn: (e, d, r) => this.phaseBaselineHealth(e, d, r) },
+          { name: 'recovery_verification', required: true, fn: (e, d, r) => this.phaseRecoveryVerification(e, d, r) },
         ];
     }
   }

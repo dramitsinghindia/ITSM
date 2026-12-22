@@ -444,9 +444,9 @@ export class SecretsManagerService {
    * Check all secrets with rotation policies and rotate those due.
    * Call this from a scheduled job (e.g., every hour).
    */
-  async runRotationCheck(backend?: SecretBackend): Promise<{ rotated: string[]; errors: Record<string, string> }> {
+  async runRotationCheck(backend?: SecretBackend, prefix = ''): Promise<{ rotated: string[]; errors: Record<string, string> }> {
     const store = this.store(backend);
-    const keys = await store.list('');
+    const keys = await store.list(prefix);
     const rotated: string[] = [];
     const errors: Record<string, string> = {};
 

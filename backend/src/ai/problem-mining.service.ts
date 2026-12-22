@@ -146,7 +146,7 @@ export class ProblemMiningService {
     }>(`
       WITH incident_ci AS (
         SELECT t.id, t.number, t.title, t.description, t.created_at, t.embedding,
-               COALESCE(array_agg(DISTINCT tc.ci_id) FILTER (WHERE tc.ci_id IS NOT NULL), '{}') AS ciIds
+               COALESCE(array_agg(DISTINCT tc.ci_id) FILTER (WHERE tc.ci_id IS NOT NULL), '{}') AS "ciIds"
         FROM ticket t
         LEFT JOIN ticket_ci tc ON tc.tenant_id = t.tenant_id AND tc.ticket_id = t.id
         WHERE t.tenant_id = current_setting('app.tenant_id')::uuid
@@ -156,7 +156,7 @@ export class ProblemMiningService {
           AND t.created_at >= now() - make_interval(days => $1)
         GROUP BY t.id, t.number, t.title, t.description, t.created_at, t.embedding
       )
-      SELECT id, number, title, description, ciIds, created_at, embedding
+      SELECT id, number, title, description, "ciIds", created_at, embedding
       FROM incident_ci
       ORDER BY created_at DESC
     `, [lookbackDays]);
@@ -256,11 +256,12 @@ export class ProblemMiningService {
    */
   private async findExistingProblem(tx: Tx, tenantId: string, incidentIds: string[]): Promise<string | null> {
     const [row] = await tx.query<{ id: string }>(
+      // Incidents are linked to the problem as from_ticket_id -> caused_by -> problem.
       `SELECT p.ticket_id AS id
          FROM problem_detail p
-         JOIN ticket_link l ON l.tenant_id = p.tenant_id AND l.from_ticket_id = p.ticket_id AND l.link_type = 'caused_by'
+         JOIN ticket_link l ON l.tenant_id = p.tenant_id AND l.to_ticket_id = p.ticket_id AND l.link_type = 'caused_by'
         WHERE p.tenant_id = current_setting('app.tenant_id')::uuid
-          AND l.to_ticket_id = ANY($1::uuid[])
+          AND l.from_ticket_id = ANY($1::uuid[])
           AND l.from_ticket_id <> l.to_ticket_id
         LIMIT 1`,
       [incidentIds],
@@ -287,7 +288,18 @@ export class ProblemMiningService {
     const [system] = await tx.query<{ id: string }>(
       `SELECT id FROM app_user WHERE tenant_id = current_setting('app.tenant_id')::uuid AND attributes ->> 'kind' = 'system' LIMIT 1`,
     );
-    const requesterId = system?.id;
+    let requesterId = system?.id;
+    if (!requesterId) {
+      // Fall back to an active admin/user if the tenant has no dedicated system principal.
+      const [fallback] = await tx.query<{ id: string }>(
+        `SELECT id FROM app_user
+          WHERE tenant_id = current_setting('app.tenant_id')::uuid AND active = true
+          ORDER BY (roles @> ARRAY['tenant_admin']::user_role[]) DESC, created_at
+          LIMIT 1`,
+      );
+      requesterId = fallback?.id;
+    }
+    if (!requesterId) throw new Error('No active user available to own the mined problem');
 
     // Use the most common category / group among incidents as a hint.
     const mostCommon = <T,>(values: Array<T | null>): T | null => {

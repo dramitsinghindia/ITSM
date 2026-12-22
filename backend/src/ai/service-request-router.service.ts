@@ -232,6 +232,7 @@ export class ServiceRequestRouterService {
           description,
           params.impact ?? 3,
           params.urgency ?? 3,
+          requesterId,
           match.categoryId ?? null,
           match.fulfillmentGroupId ?? null,
           input.channel ?? 'portal',

@@ -1,7 +1,8 @@
-import { Controller, Get, Post, Body, Query, Param, UseGuards, ParseUUIDPipe, HttpCode, HttpStatus, Delete, NotFoundException, ForbiddenException } from '@nestjs/common';
+import { Controller, Get, Post, Body, Query, Param, UseGuards, ParseUUIDPipe, HttpCode, HttpStatus, Delete, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
-import { IsIn, IsObject, IsOptional } from 'class-validator';
+import { IsIn, IsObject, IsOptional, IsString, IsNotEmpty, IsNumber, IsBoolean, IsDefined, Min, Max } from 'class-validator';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { IsUuidFormat } from '../common/validation/is-uuid-format';
 import { TriageService, TriageSettings, DEFAULT_TRIAGE, IncidentClusterService } from './triage.service';
 import { DeflectionService } from './deflection.service';
@@ -9,7 +10,7 @@ import { ProblemMiningService, DEFAULT_PROBLEM_MINING, ProblemMiningSettings } f
 import { ServiceRequestRouterService } from './service-request-router.service';
 import { AuditArchivalService } from './audit-archival.service';
 import { PolicyEngineService, PolicyInput } from './policy-engine.service';
-import { SecretsManagerService } from './secrets-manager.service';
+import { SecretsManagerService, SecretBackend } from './secrets-manager.service';
 import { DrDrillsService } from './dr-drills.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
@@ -40,6 +41,165 @@ class FeedbackDto {
   @IsOptional()
   @IsUuidFormat()
   ticketId?: string;
+}
+
+class MineProblemsDto {
+  @IsOptional()
+  @IsNumber()
+  @Min(1)
+  @Max(365)
+  lookbackDays?: number;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(2)
+  @Max(100)
+  minClusterSize?: number;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(1)
+  minTextSimilarity?: number;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(1)
+  minSharedCis?: number;
+}
+
+class RouteServiceRequestDto {
+  @IsString()
+  @IsNotEmpty()
+  text!: string;
+
+  @IsOptional()
+  @IsString()
+  title?: string;
+
+  @IsOptional()
+  @IsString()
+  description?: string;
+
+  @IsOptional()
+  @IsIn(['portal', 'email', 'slack', 'teams', 'api', 'monitoring', 'phone'])
+  channel?: string;
+}
+
+class ArchiveTenantDto {
+  @IsOptional()
+  @IsNumber()
+  @Min(1)
+  @Max(5000)
+  batchSize?: number;
+}
+
+class VerifyArchiveDto {
+  @IsObject()
+  manifest!: any;
+}
+
+class EvaluatePolicyDto {
+  @IsDefined()
+  policy!: string | object;
+
+  @IsOptional()
+  @IsIn(['rego', 'cedar', 'json'])
+  language?: 'rego' | 'cedar' | 'json';
+
+  @IsString()
+  @IsNotEmpty()
+  action!: string;
+
+  @IsOptional()
+  @IsObject()
+  resource?: Record<string, unknown>;
+
+  @IsOptional()
+  @IsObject()
+  environment?: Record<string, unknown>;
+
+  @IsOptional()
+  @IsObject()
+  data?: Record<string, unknown>;
+
+  @IsOptional()
+  @IsString()
+  policyId?: string;
+
+  @IsOptional()
+  @IsString()
+  policyName?: string;
+}
+
+class AuthorizeDto {
+  @IsString()
+  @IsNotEmpty()
+  action!: string;
+
+  @IsOptional()
+  @IsObject()
+  resource?: Record<string, unknown>;
+
+  @IsOptional()
+  @IsObject()
+  data?: Record<string, unknown>;
+}
+
+class EvaluateRulesDto {
+  @IsString()
+  @IsNotEmpty()
+  triggerEvent!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  action!: string;
+
+  @IsOptional()
+  @IsObject()
+  resource?: Record<string, unknown>;
+
+  @IsOptional()
+  @IsObject()
+  environment?: Record<string, unknown>;
+
+  @IsOptional()
+  @IsObject()
+  data?: Record<string, unknown>;
+}
+
+class SetSecretDto {
+  @IsString()
+  @IsNotEmpty()
+  path!: string;
+
+  @IsString()
+  value!: string;
+
+  @IsOptional()
+  @IsString()
+  backend?: string;
+
+  @IsOptional()
+  @IsObject()
+  metadata?: Record<string, unknown>;
+}
+
+class RotateSecretDto {
+  /** Safe generator kind (no arbitrary code execution). */
+  @IsOptional()
+  @IsIn(['uuid', 'hex', 'base64', 'timestamp'])
+  generator?: 'uuid' | 'hex' | 'base64' | 'timestamp';
+}
+
+class ExecuteDrillDto {
+  @IsOptional()
+  @IsString()
+  environment?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  confirmProduction?: boolean;
 }
 
 /** Tenant and user always come from the caller's token. */
@@ -187,16 +347,40 @@ export class AiController {
     return this.policyEngineService.evaluateRules(user.tenantId, body.triggerEvent, input);
   }
 
+  // ---- Secrets: tenant-scoped and never exposes the bootstrap `env` store ----
+
+  private resolveSecretBackend(backend?: string): SecretBackend | undefined {
+    if (!backend) return undefined;
+    if (backend === 'env' || !['memory', 'vault', 'kms'].includes(backend)) {
+      throw new ForbiddenException(`Secret backend '${backend}' is not available via the API`);
+    }
+    return backend as SecretBackend;
+  }
+
+  private tenantSecretPrefix(user: User): string {
+    return `tenants/${user.tenantId}/`;
+  }
+
+  private tenantSecretPath(user: User, path: string): string {
+    return this.tenantSecretPrefix(user) + path.replace(/^\/+/, '');
+  }
+
   @Get('secrets')
   @Permissions('admin:settings')
   async listSecrets(@Query('prefix') prefix: string, @Query('backend') backend: string, @CurrentUser() user: User) {
-    return this.secretsManagerService.listSecrets(prefix ?? '', (backend as any) ?? undefined);
+    const scopedPrefix = this.tenantSecretPrefix(user) + (prefix ?? '');
+    const keys = await this.secretsManagerService.listSecrets(scopedPrefix, this.resolveSecretBackend(backend));
+    const base = this.tenantSecretPrefix(user);
+    return keys.map((k) => (k.startsWith(base) ? k.slice(base.length) : k));
   }
 
   @Get('secrets/:path(*)')
   @Permissions('admin:settings')
   async getSecret(@Param('path') path: string, @Query('backend') backend: string, @CurrentUser() user: User) {
-    const value = await this.secretsManagerService.getSecret(path, (backend as any) ?? undefined);
+    const value = await this.secretsManagerService.getSecret(
+      this.tenantSecretPath(user, path),
+      this.resolveSecretBackend(backend),
+    );
     if (value === null) throw new NotFoundException('Secret not found');
     return { path, value };
   }
@@ -205,7 +389,12 @@ export class AiController {
   @Permissions('admin:settings')
   @HttpCode(HttpStatus.OK)
   async setSecret(@Body() body: SetSecretDto, @CurrentUser() user: User) {
-    await this.secretsManagerService.setSecret(body.path, body.value, (body.backend as any) ?? undefined, body.metadata);
+    await this.secretsManagerService.setSecret(
+      this.tenantSecretPath(user, body.path),
+      body.value,
+      this.resolveSecretBackend(body.backend),
+      body.metadata,
+    );
     return { ok: true };
   }
 
@@ -213,7 +402,10 @@ export class AiController {
   @Permissions('admin:settings')
   @HttpCode(HttpStatus.OK)
   async deleteSecret(@Param('path') path: string, @Query('backend') backend: string, @CurrentUser() user: User) {
-    await this.secretsManagerService.deleteSecret(path, (backend as any) ?? undefined);
+    await this.secretsManagerService.deleteSecret(
+      this.tenantSecretPath(user, path),
+      this.resolveSecretBackend(backend),
+    );
     return { ok: true };
   }
 
@@ -221,8 +413,12 @@ export class AiController {
   @Permissions('admin:settings')
   @HttpCode(HttpStatus.OK)
   async rotateSecret(@Param('path') path: string, @Body() body: RotateSecretDto, @Query('backend') backend: string, @CurrentUser() user: User) {
-    const generator = body.generator ? new Function('return ' + body.generator)() : () => `rotated-${Date.now()}`;
-    const meta = await this.secretsManagerService.rotateSecret(path, generator, (backend as any) ?? undefined);
+    const generator = this.buildSecretGenerator(body.generator);
+    const meta = await this.secretsManagerService.rotateSecret(
+      this.tenantSecretPath(user, path),
+      generator,
+      this.resolveSecretBackend(backend),
+    );
     return meta;
   }
 
@@ -230,7 +426,25 @@ export class AiController {
   @Permissions('admin:settings')
   @HttpCode(HttpStatus.OK)
   async runRotationCheck(@Query('backend') backend: string, @CurrentUser() user: User) {
-    return this.secretsManagerService.runRotationCheck((backend as any) ?? undefined);
+    return this.secretsManagerService.runRotationCheck(
+      this.resolveSecretBackend(backend),
+      this.tenantSecretPrefix(user),
+    );
+  }
+
+  /** Map a safe generator name to a function (never eval request input). */
+  private buildSecretGenerator(kind?: string): () => string {
+    switch (kind) {
+      case 'uuid':
+        return () => randomUUID();
+      case 'hex':
+        return () => randomBytes(24).toString('hex');
+      case 'base64':
+        return () => randomBytes(24).toString('base64');
+      case 'timestamp':
+      default:
+        return () => `rotated-${Date.now()}`;
+    }
   }
 
   @Get('spiffe/identity')
@@ -245,31 +459,7 @@ export class AiController {
     return this.drDrillsService.listDrills();
   }
 
-  @Get('dr-drills/:id')
-  @Permissions('admin:settings')
-  async getDrill(@Param('id') id: string, @CurrentUser() user: User) {
-    const drill = this.drDrillsService.getDrill(id);
-    if (!drill) throw new NotFoundException('Drill not found');
-    return drill;
-  }
-
-  @Post('dr-drills/:id/execute')
-  @Permissions('admin:settings')
-  @HttpCode(HttpStatus.OK)
-  async executeDrill(
-    @Param('id') id: string,
-    @Body() body: ExecuteDrillDto,
-    @CurrentUser() user: User,
-  ) {
-    return this.drDrillsService.executeDrill(
-      user.tenantId,
-      id,
-      user.id,
-      body.environment ?? 'staging',
-      body.confirmProduction ?? false,
-    );
-  }
-
+  // Specific `executions` paths must be declared before the `:id` wildcard.
   @Get('dr-drills/executions')
   @Permissions('admin:settings')
   async listExecutions(@CurrentUser() user: User) {
@@ -289,84 +479,41 @@ export class AiController {
   @Permissions('admin:settings')
   @HttpCode(HttpStatus.OK)
   async cancelExecution(@Param('id') id: string, @CurrentUser() user: User) {
+    const exec = this.drDrillsService.getExecution(id);
+    if (!exec) throw new NotFoundException('Execution not found');
+    if (exec.tenantId !== user.tenantId) throw new ForbiddenException('Access denied');
+    if (exec.status !== 'running') throw new BadRequestException(`Cannot cancel drill in status ${exec.status}`);
     await this.drDrillsService.cancelDrill(id);
     return { ok: true };
   }
-}
 
-class MineProblemsDto {
-  @IsOptional()
-  lookbackDays?: number;
+  @Get('dr-drills/:id')
+  @Permissions('admin:settings')
+  async getDrill(@Param('id') id: string, @CurrentUser() user: User) {
+    const drill = this.drDrillsService.getDrill(id);
+    if (!drill) throw new NotFoundException('Drill not found');
+    return drill;
+  }
 
-  @IsOptional()
-  minClusterSize?: number;
-
-  @IsOptional()
-  minTextSimilarity?: number;
-
-  @IsOptional()
-  minSharedCis?: number;
-}
-
-class RouteServiceRequestDto {
-  text!: string;
-
-  @IsOptional()
-  title?: string;
-
-  @IsOptional()
-  description?: string;
-
-  @IsOptional()
-  channel?: string;
-}
-
-class ArchiveTenantDto {
-  @IsOptional()
-  batchSize?: number;
-}
-
-class VerifyArchiveDto {
-  manifest!: any;
-}
-
-class EvaluatePolicyDto {
-  policy!: string | object;
-  language?: 'rego' | 'cedar' | 'json';
-  action!: string;
-  resource?: Record<string, unknown>;
-  environment?: Record<string, unknown>;
-  data?: Record<string, unknown>;
-  policyId?: string;
-  policyName?: string;
-}
-
-class AuthorizeDto {
-  action!: string;
-  resource?: Record<string, unknown>;
-  data?: Record<string, unknown>;
-}
-
-class EvaluateRulesDto {
-  triggerEvent!: string;
-  action!: string;
-  resource?: Record<string, unknown>;
-  environment?: Record<string, unknown>;
-  data?: Record<string, unknown>;
-}
-
-class SetSecretDto {
-  path!: string;
-  value!: string;
-  backend?: string;
-  metadata?: Record<string, unknown>;
-}
-
-class RotateSecretDto {
-  generator?: string; // JavaScript function body as string, e.g., "() => crypto.randomUUID()"
-}
-
-class ExecuteDrillDto {
-  environment?: string;
-  confirmProduction?: boolean;
+  @Post('dr-drills/:id/execute')
+  @Permissions('admin:settings')
+  @HttpCode(HttpStatus.OK)
+  async executeDrill(
+    @Param('id') id: string,
+    @Body() body: ExecuteDrillDto,
+    @CurrentUser() user: User,
+  ) {
+    if (!this.drDrillsService.getDrill(id)) throw new NotFoundException('Drill not found');
+    try {
+      return await this.drDrillsService.executeDrill(
+        user.tenantId,
+        id,
+        user.id,
+        body.environment ?? 'staging',
+        body.confirmProduction ?? false,
+      );
+    } catch (e) {
+      throw new BadRequestException((e as Error).message);
+    }
+  }
 }

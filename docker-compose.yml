@@ -88,6 +88,10 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
       PROMETHEUS_METRICS_PORT: 4000
+      WORM_ARCHIVE_DIR: /app/data/worm-archives
+      WORM_STORAGE: ${WORM_STORAGE:-filesystem}
+    volumes:
+      - worm-data:/app/data/worm-archives
     ports:
       - "4000:4000"
     depends_on:
@@ -170,6 +174,7 @@ services:
 
 volumes:
   pgdata:
+  worm-data:
   prometheus-data:
   grafana-data:
   tempo-data:

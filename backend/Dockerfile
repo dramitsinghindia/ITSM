@@ -24,6 +24,10 @@ COPY --from=builder /app/dist ./dist
 # Versioned SQL migrations and demo seed, applied by "node dist/db/migrate.js"
 COPY --from=builder /app/db ./db
 
+# Writable directory for filesystem WORM audit archives (named volume in compose)
+RUN mkdir -p /app/data/worm-archives && chown -R node:node /app/data
+ENV WORM_ARCHIVE_DIR=/app/data/worm-archives
+
 USER node
 EXPOSE 4000
 

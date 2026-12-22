@@ -89,9 +89,11 @@ export class FilesystemWormStorage implements WormStorage {
   }
 
   async putImmutable(key: string, body: string): Promise<void> {
-    const { writeFile, access } = await import('node:fs/promises');
+    const { mkdir, writeFile, access } = await import('node:fs/promises');
+    const { dirname } = await import('node:path');
     await this.ensureDir();
     const path = `${this.dir}/${key}`;
+    await mkdir(dirname(path), { recursive: true });
     try {
       await access(path);
       throw new Error(`WORM object already exists: ${key}`);
@@ -102,8 +104,7 @@ export class FilesystemWormStorage implements WormStorage {
         throw e;
       }
     }
-    const { writeFile: wf } = await import('node:fs/promises');
-    await wf(path, body, { flag: 'wx' });
+    await writeFile(path, body, { flag: 'wx' });
   }
 
   async get(key: string): Promise<string | null> {
@@ -117,12 +118,22 @@ export class FilesystemWormStorage implements WormStorage {
 
   async listKeys(prefix: string): Promise<string[]> {
     const { readdir } = await import('node:fs/promises');
-    try {
-      const names = await readdir(this.dir);
-      return names.filter((n) => n.startsWith(prefix));
-    } catch {
-      return [];
-    }
+    const out: string[] = [];
+    const walk = async (rel: string): Promise<void> => {
+      let entries;
+      try {
+        entries = await readdir(`${this.dir}/${rel}`, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const entry of entries) {
+        const childRel = rel ? `${rel}/${entry.name}` : entry.name;
+        if (entry.isDirectory()) await walk(childRel);
+        else if (childRel.startsWith(prefix)) out.push(childRel);
+      }
+    };
+    await walk('');
+    return out.sort();
   }
 }
 
@@ -189,10 +200,9 @@ export class AuditArchivalService {
       if (row && row.broken_at !== null) {
         return { tenantId, ok: false, brokenAt: row.broken_at, reason: row.reason ?? 'unknown' };
       }
-      // Get the chain head hash for reporting.
+      // Get the chain head hash for reporting via the tenant-scoped accessor.
       const [head] = await tx.query<{ last_hash: Buffer | null }>(
-        `SELECT last_hash FROM audit_chain_head
-          WHERE tenant_id = current_setting('app.tenant_id')::uuid`,
+        `SELECT last_hash FROM app.audit_chain_head(current_setting('app.tenant_id')::uuid)`,
       );
       return { tenantId, ok: true, headHash: head?.last_hash ? head.last_hash.toString('hex') : null };
     });
@@ -214,7 +224,8 @@ export class AuditArchivalService {
       while (true) {
         const chunk = await tx.query<AuditEntry>(
           `SELECT seq, actor_id, entity_type, entity_id, action, changed_fields,
-                  request_id, occurred_at::text, prev_hash, row_hash
+                  request_id, occurred_at::text,
+                  encode(prev_hash, 'hex') AS prev_hash, encode(row_hash, 'hex') AS row_hash
            FROM audit_log
            WHERE tenant_id = current_setting('app.tenant_id')::uuid
              AND seq::bigint > $1::bigint
@@ -299,7 +310,8 @@ export class AuditArchivalService {
     return this.db.withTenant(tenantId, async (tx) => {
       const live = await tx.query<AuditEntry>(
         `SELECT seq, actor_id, entity_type, entity_id, action, changed_fields,
-                request_id, occurred_at::text, prev_hash, row_hash
+                request_id, occurred_at::text,
+                encode(prev_hash, 'hex') AS prev_hash, encode(row_hash, 'hex') AS row_hash
          FROM audit_log
          WHERE tenant_id = current_setting('app.tenant_id')::uuid
            AND seq::bigint BETWEEN $1::bigint AND $2::bigint
