@@ -2,7 +2,7 @@
 
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { LogOut, Settings, ShieldAlert, Users, Ticket, LayoutDashboard, BarChart3 } from 'lucide-react';
+import { LogOut, Settings, ShieldAlert, Users, Ticket, LayoutDashboard } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -12,12 +12,12 @@ import { Badge } from '@/components/ui/badge';
 import { Bell } from 'lucide-react';
 
 const NAV_ITEMS = [
-  { href: '/workspace', label: 'Workspace', icon: Ticket },
-  { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
-  { href: '/reports', label: 'Reports', icon: BarChart3 },
-  { href: '/admin/users', label: 'Users', icon: Users },
-  { href: '/admin/audit', label: 'Audit Log', icon: ShieldAlert },
-  { href: '/admin/settings', label: 'Settings', icon: Settings },
+  { href: '/workspace', label: 'Workspace', icon: Ticket, adminOnly: false, auditOnly: false },
+  { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, adminOnly: false, auditOnly: false },
+  { href: '/admin', label: 'Admin Console', icon: ShieldAlert, adminOnly: true, auditOnly: false },
+  { href: '/admin/users', label: 'Users', icon: Users, adminOnly: true, auditOnly: false },
+  { href: '/admin/audit', label: 'Audit Log', icon: ShieldAlert, adminOnly: false, auditOnly: true },
+  { href: '/admin/settings', label: 'Settings', icon: Settings, adminOnly: true, auditOnly: false },
 ];
 
 export function Layout({ children }: { children: React.ReactNode }) {
@@ -48,6 +48,10 @@ export function Layout({ children }: { children: React.ReactNode }) {
   if (isLoading) return null;
   if (!isAuthenticated) return null;
 
+  const isAdmin = !!user?.roles.includes('tenant_admin');
+  const canAudit = isAdmin || !!user?.roles.includes('change_manager');
+  const visibleNav = NAV_ITEMS.filter((item) => (item.adminOnly ? isAdmin : item.auditOnly ? canAudit : true));
+
   return (
     <div className="flex h-screen overflow-hidden">
       <aside className="hidden md:flex w-64 flex-col border-r border-border bg-background">
@@ -58,7 +62,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
           </div>
         </div>
         <nav className="flex-1 flex flex-col p-4 space-y-1">
-          {NAV_ITEMS.map((item) => {
+          {visibleNav.map((item) => {
             const Icon = item.icon;
             const active = pathname === item.href;
             return (

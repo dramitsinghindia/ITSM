@@ -116,6 +116,22 @@ curl -X POST http://localhost:4000/api/tickets/<ticket_id>/transition \
 - `GET /api/notifications?limit=50&unread=true`
 - `POST /api/notifications/:id/read`
 - `GET|POST|PUT|DELETE /api/admin/tenants` (`tenant_admin` only; provisioning requires `PG_PROVISIONING_USER`)
+- `GET /api/admin/users?q=&role=&active=` (`admin:users`; read-only user directory with roles and groups)
+- `GET /api/admin/audit?limit=&offset=&action=&entityType=&actorId=&q=` (`admin:audit`; hash-chained audit search)
+- `GET /api/admin/outbox/stats`, `GET /api/admin/outbox/dead`, `POST /api/admin/outbox/:id/retry` (`tenant_admin` only)
+
+### 4.5 Admin & Operations Console
+
+Administrators can open the console at `http://localhost:3000/admin` after signing in. The workspace and dashboard headers link to it for `tenant_admin` accounts; `change_manager` accounts see an Audit link that opens `/admin/audit`.
+
+- **Overview** (`/admin`) — platform health, audit chain status, outbox counts, DR drill results, user/SLA/catalog counts, recent audit activity, and SPIFFE identity status.
+- **Tenant** (`/admin/tenants`) — edit the current tenant profile/settings and provision new tenants when platform provisioning is enabled.
+- **Users & Roles** (`/admin/users`) — searchable read-only directory with role/status filters and a role permission reference.
+- **Audit & Compliance** (`/admin/audit`) — searchable audit log, chain verification, incremental WORM archival, and archive manifest verification.
+- **Operations** (`/admin/operations`) — outbox dead-letter retry, tenant-scoped secrets (list/reveal/set/rotate/delete/rotation check), policy evaluation/authorization, and DR drill execution/cancellation.
+- **Settings & Catalog** (`/admin/settings`) — read-only view of tenant profile, active SLA policies, service catalog items, and workload identity.
+
+Access is enforced by both the UI guard and backend permissions: `tenant_admin` has full console access, `change_manager` can open only Audit & Compliance, and end users cannot access `/admin`.
 
 ## 5. ITOM Integration (`ItomSyncConsumer`)
 

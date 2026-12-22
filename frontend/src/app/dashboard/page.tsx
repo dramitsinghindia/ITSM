@@ -12,6 +12,7 @@ import {
   KanbanSquare,
   Plus,
   RefreshCw,
+  ShieldAlert,
   Ticket as TicketIcon,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -122,6 +123,22 @@ export default function DashboardPage() {
               </Link>
               <span>/</span>
               <span>Dashboard</span>
+              {user?.roles.includes('tenant_admin') && (
+                <>
+                  <span>/</span>
+                  <Link href="/admin" className="hover:text-primary inline-flex items-center gap-1">
+                    <ShieldAlert className="h-3.5 w-3.5" /> Admin Console
+                  </Link>
+                </>
+              )}
+              {!user?.roles.includes('tenant_admin') && user?.roles.includes('change_manager') && (
+                <>
+                  <span>/</span>
+                  <Link href="/admin/audit" className="hover:text-primary inline-flex items-center gap-1">
+                    <ShieldAlert className="h-3.5 w-3.5" /> Audit
+                  </Link>
+                </>
+              )}
             </div>
             <h1 className="text-2xl font-bold tracking-tight">Service Desk Overview</h1>
             <p className="text-sm text-muted-foreground">Live operational posture for {user?.name}</p>

@@ -3,7 +3,7 @@
 import { useEffect, useCallback, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { KanbanSquare, Keyboard, LayoutDashboard, List, LogOut, Plus, RefreshCw, Search } from 'lucide-react';
+import { KanbanSquare, Keyboard, LayoutDashboard, List, LogOut, Plus, RefreshCw, Search, ShieldAlert } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -243,6 +243,15 @@ function AgentWorkspace() {
           <Link href="/dashboard" className="inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition">
             <LayoutDashboard className="h-3.5 w-3.5" aria-hidden /> Dashboard
           </Link>
+          {user?.roles.includes('tenant_admin') ? (
+            <Link href="/admin" className="inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition">
+              <ShieldAlert className="h-3.5 w-3.5" aria-hidden /> Admin
+            </Link>
+          ) : user?.roles.includes('change_manager') ? (
+            <Link href="/admin/audit" className="inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition">
+              <ShieldAlert className="h-3.5 w-3.5" aria-hidden /> Audit
+            </Link>
+          ) : null}
           <Select value={queue} onValueChange={setQueue}>
             <SelectTrigger className="w-48" aria-label="Queue"><SelectValue /></SelectTrigger>
             <SelectContent>

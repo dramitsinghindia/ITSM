@@ -22,9 +22,9 @@ Prioritized roadmap to evolve the ITSM platform into a resilient, observable, AI
 
 ## Phase 3 — Strategic (Quarter+)
 
-- [ ] **Automated incident-to-problem mining** — Cluster recurring monitoring incidents (`channel = 'monitoring'`) and propose Problem records linked to shared CIs.
-- [ ] **Natural-language Service Request automation router** — Extract structured runbook parameters from requests, validate against CMDB, and dispatch approved requests to ITOM.
-- [ ] **End-to-end mTLS & secrets management** (SPIFFE/SPIRE, Vault/KMS rotation).
-- [ ] **Policy-as-code (OPA/Cedar)** for dynamic approval, visibility, and SLA routing rules.
-- [ ] **WORM audit archival** — Export hash-chained audit logs to immutable object storage with automated tamper verification.
-- [ ] **Chaos, failover & DR drills** — Automated DB/Redis failover tests and Postgres PITR verification.
+- [x] **Automated incident-to-problem mining** — Cluster recurring monitoring incidents (`channel = 'monitoring'`) and propose Problem records linked to shared CIs. Implemented in `problem-mining.service.ts` with idempotent proposals via `POST /ai/mine-problems`.
+- [x] **Natural-language Service Request automation router** — Extract structured runbook parameters from requests, validate against CMDB, and dispatch approved requests to ITOM. Implemented in `service-request-router.service.ts` with catalog matching, parameter validation, and `POST /ai/service-request/route`.
+- [x] **End-to-end mTLS & secrets management** (SPIFFE/SPIRE, Vault/KMS rotation). Added tenant-scoped secrets API with memory/Vault/KMS backends, allowlisted rotation generators, rotation checks, and SPIFFE workload identity endpoint; the `env` backend is blocked via the API.
+- [x] **Policy-as-code (OPA/Cedar)** for dynamic approval, visibility, and SLA routing rules. Added Rego/Cedar/JSON policy evaluation, authorization, and automation-rule evaluation endpoints with migration `0006` for rule language.
+- [x] **WORM audit archival** — Export hash-chained audit logs to immutable object storage with automated tamper verification. Added filesystem/S3 WORM storage, incremental batch archival, manifest verification, and chain-head accessor migration `0005`.
+- [x] **Chaos, failover & DR drills** — Automated DB/Redis failover tests and Postgres PITR verification. Added built-in staging drills, tenant-scoped execution tracking, cancel/inspect endpoints, and safety gates for production environments.

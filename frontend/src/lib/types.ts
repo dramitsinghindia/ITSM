@@ -168,3 +168,160 @@ export interface Tenant {
   settings: Record<string, unknown>;
   createdAt: string;
 }
+
+// ========== Admin & operations types ==========
+
+export interface AdminUser {
+  id: string;
+  email: string;
+  displayName: string;
+  roles: string[];
+  groups: string[];
+  active: boolean;
+  department: string | null;
+  timezone: string;
+  attributes: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AuditEntry {
+  seq: string;
+  actorId: string | null;
+  actorName: string;
+  entityType: string;
+  entityId: string;
+  action: string;
+  changedFields: string[] | null;
+  requestId: string | null;
+  occurredAt: string;
+}
+
+export interface AuditListResponse {
+  items: AuditEntry[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface OutboxStats {
+  pending: number;
+  dead: number;
+  published: number;
+  oldest_pending: string | null;
+}
+
+export interface OutboxDeadEvent {
+  id: string;
+  event_type: string;
+  entity_type: string;
+  entity_id: string;
+  attempts: number;
+  last_error: string | null;
+  created_at: string;
+  dead_at: string;
+}
+
+export interface SlaPolicySummary {
+  id: string;
+  calendarId: string;
+  metric: string;
+  targetMinutes: number;
+  warnThresholds: number[];
+}
+
+export interface CatalogItemSummary {
+  id: string;
+  name: string;
+  description: string;
+  categoryId: string | null;
+  fulfillmentGroupId: string | null;
+  active: boolean;
+}
+
+export interface ChainVerification {
+  tenantId: string;
+  ok: boolean;
+  headHash?: string | null;
+  brokenAt?: string;
+  reason?: string;
+}
+
+export interface ArchiveEntry {
+  seq: string;
+  actor_id: string | null;
+  entity_type: string;
+  entity_id: string;
+  action: string;
+  changed_fields: string[] | null;
+  request_id: string | null;
+  occurred_at: string;
+  prev_hash: string | null;
+  row_hash: string;
+}
+
+export interface ArchiveManifest {
+  tenantId: string;
+  fromSeq: string;
+  toSeq: string;
+  entryCount: number;
+  headHash: string | null;
+  batchRoot: string;
+  createdAt: string;
+  verification: 'verified' | 'unverified';
+  entries: ArchiveEntry[];
+}
+
+export interface SecretMetadata {
+  key: string;
+  version: number;
+  createdAt: string;
+  expiresAt?: string;
+  rotationPolicy?: { ttl: string; renewBefore: string; maxVersions: number };
+  labels?: Record<string, string>;
+}
+
+export interface PolicyDecision {
+  allow: boolean;
+  policyId?: string;
+  reason?: string;
+  [key: string]: unknown;
+}
+
+export interface DrillDefinition {
+  id: string;
+  name: string;
+  type: string;
+  description: string;
+  safety: {
+    requireMaintenanceWindow: boolean;
+    requireConfirmation: boolean;
+    maxDurationMs: number;
+    allowedEnvironments: string[];
+  };
+  successCriteria: { rtoMs: number; rpoMs: number; healthChecks: string[] };
+}
+
+export interface DrillExecution {
+  id: string;
+  definitionId: string;
+  tenantId: string;
+  status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | string;
+  startedAt: string;
+  completedAt?: string;
+  durationMs?: number;
+  triggeredBy: string;
+  environment: string;
+  results: Array<{
+    phase: string;
+    startedAt: string;
+    completedAt?: string;
+    success: boolean;
+    metrics: Record<string, number>;
+    logs: string[];
+    error?: string;
+  }>;
+  rtoAchievedMs?: number;
+  rpoAchievedMs?: number;
+  passed: boolean;
+}

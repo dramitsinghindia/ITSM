@@ -10,6 +10,18 @@ import type {
   Tenant,
   NewTicketInput,
   TicketFormOptions,
+  AdminUser,
+  AuditListResponse,
+  OutboxStats,
+  OutboxDeadEvent,
+  SlaPolicySummary,
+  CatalogItemSummary,
+  ChainVerification,
+  ArchiveManifest,
+  SecretMetadata,
+  PolicyDecision,
+  DrillDefinition,
+  DrillExecution,
 } from './types';
 
 export class ApiError extends Error {
@@ -240,4 +252,104 @@ export const tenantsApi = {
   update: (id: string, body: Partial<Pick<Tenant, 'name' | 'slug' | 'settings'>>) =>
     request<Tenant>(`/admin/tenants/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
   delete: (id: string) => request<void>(`/admin/tenants/${id}`, { method: 'DELETE' }),
+};
+
+// ========== Admin & operations ==========
+
+function queryString(params: Record<string, string | number | boolean | undefined | null>): string {
+  const qs = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null && value !== '') qs.set(key, String(value));
+  }
+  const out = qs.toString();
+  return out ? `?${out}` : '';
+}
+
+function encodeSecretPath(path: string): string {
+  return path.split('/').map(encodeURIComponent).join('/');
+}
+
+export const adminApi = {
+  users: (params: { q?: string; role?: string; active?: string; limit?: number } = {}) =>
+    request<AdminUser[]>(`/admin/users${queryString(params)}`),
+
+  audit: (params: { limit?: number; offset?: number; action?: string; entityType?: string; actorId?: string; q?: string } = {}) =>
+    request<AuditListResponse>(`/admin/audit${queryString(params)}`),
+
+  outboxStats: () => request<OutboxStats>('/admin/outbox/stats'),
+  outboxDead: () => request<OutboxDeadEvent[]>('/admin/outbox/dead'),
+  retryOutbox: (id: string) => request<void>(`/admin/outbox/${id}/retry`, { method: 'POST' }),
+};
+
+export const aiAdminApi = {
+  listSecrets: (prefix = '', backend = 'memory') =>
+    request<string[]>(`/ai/secrets${queryString({ prefix, backend })}`),
+
+  getSecret: (path: string, backend = 'memory') =>
+    request<{ path: string; value: string }>(`/ai/secrets/${encodeSecretPath(path)}${queryString({ backend })}`),
+
+  setSecret: (path: string, value: string, backend = 'memory', metadata?: Record<string, unknown>) =>
+    request<{ ok: boolean }>('/ai/secrets', {
+      method: 'POST',
+      body: JSON.stringify({ path, value, backend, metadata }),
+    }),
+
+  deleteSecret: (path: string, backend = 'memory') =>
+    request<{ ok: boolean }>(`/ai/secrets/${encodeSecretPath(path)}${queryString({ backend })}`, { method: 'DELETE' }),
+
+  rotateSecret: (path: string, generator: 'uuid' | 'hex' | 'base64' | 'timestamp', backend = 'memory') =>
+    request<SecretMetadata>(`/ai/secrets/${encodeSecretPath(path)}/rotate${queryString({ backend })}`, {
+      method: 'POST',
+      body: JSON.stringify({ generator }),
+    }),
+
+  rotationCheck: (backend = 'memory') =>
+    request<{ rotated: string[]; errors: Record<string, string> }>(`/ai/secrets/rotation-check${queryString({ backend })}`, {
+      method: 'POST',
+    }),
+
+  verifyChain: () => request<ChainVerification>('/ai/audit/verify-chain', { method: 'POST', body: JSON.stringify({}) }),
+  archive: (batchSize = 500) =>
+    request<ArchiveManifest[]>('/ai/audit/archive', { method: 'POST', body: JSON.stringify({ batchSize }) }),
+  verifyArchive: (manifest: ArchiveManifest) =>
+    request<{ ok: boolean; reason?: string; [key: string]: unknown }>('/ai/audit/verify-archive', {
+      method: 'POST',
+      body: JSON.stringify({ manifest }),
+    }),
+
+  evaluatePolicy: (payload: Record<string, unknown>) =>
+    request<PolicyDecision>('/ai/policy/evaluate', { method: 'POST', body: JSON.stringify(payload) }),
+  authorize: (payload: { action: string; resource?: Record<string, unknown>; data?: Record<string, unknown> }) =>
+    request<PolicyDecision>('/ai/policy/authorize', { method: 'POST', body: JSON.stringify(payload) }),
+  evaluateRules: (payload: { triggerEvent: string; action: string; resource?: Record<string, unknown> }) =>
+    request<Array<{ ruleId: string; ruleName: string; decision: PolicyDecision; actions: unknown[] }>>(
+      '/ai/policy/rules',
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
+
+  listDrills: () => request<DrillDefinition[]>('/ai/dr-drills'),
+  getDrill: (id: string) => request<DrillDefinition>(`/ai/dr-drills/${encodeURIComponent(id)}`),
+  executeDrill: (id: string, environment = 'staging', confirmProduction = false) =>
+    request<DrillExecution>(`/ai/dr-drills/${encodeURIComponent(id)}/execute`, {
+      method: 'POST',
+      body: JSON.stringify({ environment, confirmProduction }),
+    }),
+  listExecutions: () => request<DrillExecution[]>('/ai/dr-drills/executions'),
+  getExecution: (id: string) => request<DrillExecution>(`/ai/dr-drills/executions/${encodeURIComponent(id)}`),
+  cancelExecution: (id: string) =>
+    request<{ ok: boolean }>(`/ai/dr-drills/executions/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
+
+  spiffeIdentity: () => request<Record<string, unknown>>('/ai/spiffe/identity'),
+};
+
+export const slaApi = {
+  policies: () => request<SlaPolicySummary[]>('/sla/policies'),
+};
+
+export const catalogApi = {
+  list: () => request<CatalogItemSummary[]>('/ai/service-request/catalog'),
+};
+
+export const healthApi = {
+  get: () => request<Record<string, unknown>>('/health'),
 };

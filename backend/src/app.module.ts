@@ -14,6 +14,7 @@ import { MetricsModule } from './common/metrics/metrics.module';
 import { NotificationModule } from './notification/notification.module';
 import { TenantModule } from './tenant/tenant.module';
 import { EventsModule } from './events/events.module';
+import { AdminModule } from './admin/admin.module';
 
 @Module({
   imports: [
@@ -38,6 +39,7 @@ import { EventsModule } from './events/events.module';
     HealthModule,
     NotificationModule,
     TenantModule,
+    AdminModule,
     EventsModule,
   ],
 })
