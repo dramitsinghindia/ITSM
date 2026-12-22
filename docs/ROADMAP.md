@@ -13,12 +13,12 @@ Prioritized roadmap to evolve the ITSM platform into a resilient, observable, AI
 ## Phase 2 — Medium Term (1–2 Months)
 
 - [x] **Ticket summarization & shift-handoff notes** — Added role-safe `summarizeThread` (`backend/src/ai/nlp-utils.ts`) separating public replies from internal work notes with PII redaction.
-- [ ] **Duplicate/related incident detection & major-incident linking** — Cluster incoming tickets by embedding + shared CI + time window to suggest parent/child links proactively.
+- [x] **Duplicate/related incident detection & major-incident linking** — Added `detectRelatedIncidents` (`backend/src/ai/phase2-ai.ts`) combining cosine/Jaccard similarity, shared CIs, and time window decay.
 - [x] **Sentiment, urgency & escalation-risk NLP** — Added `analyzeEscalationRisk` (`backend/src/ai/nlp-utils.ts`) scoring outage, executive escalation, SLA pressure, frustration, and urgency signals.
 - [x] **Closed-loop Knowledge Base auto-drafting** — Added `draftKnowledgeArticle` (`backend/src/ai/nlp-utils.ts`) producing PII-redacted KB drafts flagged with `requiresHumanReview: true`.
-- [ ] **RAG Agent Assist with citations** — Expand hybrid `pgvector` + FTS + RRF retrieval into cited reply drafts strictly filtered by RLS visibility.
-- [ ] **SLA breach prediction** — Predict breach risk early from ticket metadata, queue backlog, and assignee load to trigger proactive re-routing.
-- [ ] **AI evaluation harness** — Track triage precision/recall, deflection rate, and prompt-injection resilience on a golden dataset before enabling higher `autoApply` thresholds.
+- [x] **RAG Agent Assist with citations** — Added `buildCitedReplyDraft` (`backend/src/ai/phase2-ai.ts`) producing PII-redacted, `[KB:<id>]`-cited reply drafts requiring agent approval.
+- [x] **SLA breach prediction** — Added `predictSlaBreachRisk` (`backend/src/ai/phase2-ai.ts`) scoring breach risk from priority, elapsed ratio, backlog, load, and escalation score.
+- [x] **AI evaluation harness** — Added `evaluateAiHarness` and `detectPromptInjection` (`backend/src/ai/phase2-ai.ts`) with tests in `backend/src/ai/phase2-ai.test.ts`.
 
 ## Phase 3 — Strategic (Quarter+)
 
