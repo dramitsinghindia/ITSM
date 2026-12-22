@@ -3,13 +3,15 @@ import { Job } from 'bullmq';
 import { Injectable } from '@nestjs/common';
 import { TriageService } from './triage.service';
 import { IncidentClusterService } from './triage.service';
+import { ProblemMiningService } from './problem-mining.service';
 
 @Processor('ai', { concurrency: 5 })
 @Injectable()
 export class AiProcessor extends WorkerHost {
   constructor(
     private readonly triageService: TriageService,
-    private readonly clusterService: IncidentClusterService
+    private readonly clusterService: IncidentClusterService,
+    private readonly problemMiningService: ProblemMiningService,
   ) {
     super();
   }
@@ -20,6 +22,8 @@ export class AiProcessor extends WorkerHost {
         return this.handleTriage(job);
       case 'cluster':
         return this.handleCluster(job);
+      case 'mine-problems':
+        return this.handleMineProblems(job);
       default:
         console.log(`Unknown AI job: ${job.name}`);
     }
@@ -37,6 +41,12 @@ export class AiProcessor extends WorkerHost {
     console.log(`Checking cluster for ticket ${ticketId}`);
     await this.clusterService.cluster(tenantId, ticketId);
     return { success: true };
+  }
+
+  private async handleMineProblems(job: Job) {
+    const { tenantId, settings } = job.data;
+    console.log(`Running problem mining for tenant ${tenantId}`);
+    return this.problemMiningService.mineProblems(tenantId, settings ?? {});
   }
 
   @OnWorkerEvent('completed')
