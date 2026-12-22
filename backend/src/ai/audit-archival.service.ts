@@ -221,7 +221,8 @@ export class AuditArchivalService {
       let lastArchivedSeq = await this.readLastArchivedSeq(tx, tenantId);
       if (lastArchivedSeq === null) lastArchivedSeq = '0';
 
-      while (true) {
+      let done = false;
+      while (!done) {
         const chunk = await tx.query<AuditEntry>(
           `SELECT seq, actor_id, entity_type, entity_id, action, changed_fields,
                   request_id, occurred_at::text,
@@ -240,7 +241,7 @@ export class AuditArchivalService {
         written.push(manifest);
 
         lastArchivedSeq = manifest.toSeq;
-        if (chunk.length < batchSize) break;
+        if (chunk.length < batchSize) done = true;
       }
 
       return written;
