@@ -6,6 +6,7 @@ import { Roles } from '../auth/decorators/roles.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { User } from '../auth/auth.service';
 import { Database } from '../tickets/database.module';
+import { WAITING_PREFIX } from './types';
 
 /** Operator view of the caller's tenant's event outbox (RLS scopes it to the tenant). */
 @ApiTags('admin')
@@ -17,11 +18,12 @@ export class OutboxAdminController {
   constructor(@Inject('DATABASE') private readonly db: Database) {}
 
   @Get('stats')
-  @ApiOperation({ summary: 'Counts of pending, parked and published events' })
+  @ApiOperation({ summary: 'Counts of pending (of which waiting for an offline system), parked and published events' })
   stats(@CurrentUser() user: User) {
     return this.db.withTenant(user.tenantId, async (tx) => {
       const { rows } = await tx.query(
         `SELECT count(*) FILTER (WHERE published_at IS NULL AND dead_at IS NULL)::int AS pending,
+                count(*) FILTER (WHERE published_at IS NULL AND dead_at IS NULL AND last_error LIKE '${WAITING_PREFIX}%')::int AS waiting,
                 count(*) FILTER (WHERE dead_at IS NOT NULL)::int AS dead,
                 count(*) FILTER (WHERE published_at IS NOT NULL)::int AS published,
                 min(created_at) FILTER (WHERE published_at IS NULL AND dead_at IS NULL) AS oldest_pending

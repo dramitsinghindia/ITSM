@@ -3,7 +3,7 @@ import * as assert from 'node:assert/strict';
 import * as http from 'node:http';
 import { ItomSyncConsumer } from './itom-sync.consumer';
 import type { Database } from '../tickets/database.module';
-import type { OutboxEvent } from './types';
+import { DependencyUnavailableError, MAX_WAIT_MS, OutboxEvent, shouldWait, waitMs } from './types';
 
 function makeMockDb(row: Record<string, unknown>): Database {
   return {
@@ -43,7 +43,7 @@ describe('ItomSyncConsumer', () => {
     process.env.ITOM_ORCHESTRATOR_URL = `http://127.0.0.1:${port}`;
 
     try {
-      const db = makeMockDb({
+      const change = {
         id: '11111111-1111-1111-1111-111111111111',
         number: 'CHG-000042',
         type: 'change',
@@ -52,8 +52,8 @@ describe('ItomSyncConsumer', () => {
         category: 'infrastructure',
         risk_level: 'high',
         ci_names: ['db-orders'],
-      });
-      const consumer = new ItomSyncConsumer(db);
+      };
+      const consumer = new ItomSyncConsumer(makeMockDb(change));
       assert.equal(consumer.handles('ticket.status_changed'), true);
 
       const tp = '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01';
@@ -84,6 +84,7 @@ describe('ItomSyncConsumer', () => {
         attempts: 0,
         createdAt: new Date(),
       };
+      change.status = 'resolved';
       await consumer.handle(evtClose);
       assert.equal(
         calls.some((c) => c.method === 'DELETE' && c.url === '/v1/maintenance/chg-11111111-1111-1111-1111-111111111111'),
@@ -97,10 +98,10 @@ describe('ItomSyncConsumer', () => {
     }
   });
 
-  it('throws on transient 5xx response so the outbox relay retries', async () => {
+  it('a failing (HTTP 500) ITOM uses normal retries, not waiting', async () => {
     const srv = http.createServer((_req, res) => {
-      res.writeHead(503, { 'Content-Type': 'application/json' });
-      res.end('{"error":"unavailable"}');
+      res.writeHead(500, { 'Content-Type': 'application/json' });
+      res.end('{"error":"boom"}');
     });
     await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
     const port = (srv.address() as { port: number }).port;
@@ -133,12 +134,67 @@ describe('ItomSyncConsumer', () => {
             attempts: 1,
             createdAt: new Date(),
           }),
-        /transient HTTP 503/,
+        (e: Error) => /transient HTTP 500/.test(e.message) && !(e instanceof DependencyUnavailableError),
       );
     } finally {
       process.env.ITOM_PIPELINE_URL = prevPipe;
       process.env.ITOM_ORCHESTRATOR_URL = prevOrch;
       srv.close();
     }
+  });
+
+  const changeRow = (status: string) => ({ id: 'c1', number: 'CHG-1', type: 'change', status, title: 'x', category: null, risk_level: 'high', ci_names: ['db-orders'] });
+  const statusEvent = (to: string): OutboxEvent => ({
+    id: `e-${to}`, tenantId: 't1', type: 'ticket.status_changed', entityType: 'ticket', entityId: 'c1', payload: { to }, attempts: 0, createdAt: new Date(),
+  });
+
+  async function withItom(respond: (res: http.ServerResponse) => void, fn: (calls: string[], stop: () => Promise<void>) => Promise<void>) {
+    const calls: string[] = [];
+    const srv = http.createServer((req, res) => { calls.push(`${req.method} ${req.url}`); respond(res); });
+    await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+    const prev = [process.env.ITOM_PIPELINE_URL, process.env.ITOM_ORCHESTRATOR_URL];
+    process.env.ITOM_PIPELINE_URL = `http://127.0.0.1:${(srv.address() as { port: number }).port}`;
+    process.env.ITOM_ORCHESTRATOR_URL = '';
+    const stop = () => new Promise<void>((r) => { srv.closeAllConnections(); srv.close(() => r()); });
+    try {
+      await fn(calls, stop);
+    } finally {
+      await stop();
+      [process.env.ITOM_PIPELINE_URL, process.env.ITOM_ORCHESTRATOR_URL] = prev;
+    }
+  }
+
+  it('reports ITOM as offline when nothing is listening', async () => {
+    await withItom((res) => res.end('{}'), async (_calls, stop) => {
+      await stop();
+      await assert.rejects(() => new ItomSyncConsumer(makeMockDb(changeRow('in_progress'))).handle(statusEvent('in_progress')), DependencyUnavailableError);
+    });
+  });
+
+  it('treats 503 as offline and does not call again during the cooldown', async () => {
+    await withItom((res) => { res.statusCode = 503; res.end(); }, async (calls) => {
+      const consumer = new ItomSyncConsumer(makeMockDb(changeRow('in_progress')));
+      await assert.rejects(() => consumer.handle(statusEvent('in_progress')), DependencyUnavailableError);
+      await assert.rejects(() => consumer.handle(statusEvent('in_progress')), DependencyUnavailableError);
+      assert.equal(calls.length, 1);
+    });
+  });
+
+  it('does not open a window for a change that finished during the outage, nor remove one for a reopened change', async () => {
+    await withItom((res) => res.end('{}'), async (calls) => {
+      await new ItomSyncConsumer(makeMockDb(changeRow('resolved'))).handle(statusEvent('in_progress'));
+      await new ItomSyncConsumer(makeMockDb(changeRow('in_progress'))).handle(statusEvent('resolved'));
+      assert.deepEqual(calls, []);
+    });
+  });
+
+  it('events wait only for outages, and not for longer than a week', () => {
+    const down = new DependencyUnavailableError('ITOM', 'ECONNREFUSED');
+    const now = Date.now();
+    assert.equal(shouldWait([down], new Date(now), now), true);
+    assert.equal(shouldWait([down, new Error('chat: 500')], new Date(now), now), false);
+    assert.equal(shouldWait([], new Date(now), now), false);
+    assert.equal(shouldWait([down], new Date(now - MAX_WAIT_MS - 1), now), false);
+    assert.equal(waitMs(() => 0.5), 60_000);
   });
 });

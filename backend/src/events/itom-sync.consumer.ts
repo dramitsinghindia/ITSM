@@ -2,7 +2,16 @@ import { randomBytes } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import { Database } from '../tickets/database.module';
 import { LoggerService } from '../common/logging/logger.service';
-import type { EventConsumer, OutboxEvent } from './types';
+import { DependencyUnavailableError, EventConsumer, OutboxEvent } from './types';
+
+/** Statuses in which the work on a ticket is over. */
+const FINISHED = new Set(['resolved', 'closed', 'cancelled']);
+
+/** Gateway answers that mean "nothing is running behind this address". */
+const OFFLINE_STATUS = new Set([502, 503, 504]);
+
+/** After an outage is seen, skip further calls to that system for this long. */
+const OFFLINE_COOLDOWN_MS = 30_000;
 
 /**
  * Bi-directional ITSM -> ITOM outbox consumer:
@@ -10,11 +19,18 @@ import type { EventConsumer, OutboxEvent } from './types';
  *    and toggles ITOM Change Freezes on high-risk active changes.
  * 2. Service requests in 'automation' / 'itom' categories: dispatches
  *    catalog fulfillment runs to the ITOM orchestrator.
+ *
+ * While ITOM is offline, events wait (see DependencyUnavailableError) and are
+ * delivered when it returns. Because that can be much later, each action checks
+ * the ticket's current status first: a change that finished during the outage
+ * must not open a maintenance window (which would hide real alerts).
  */
 @Injectable()
 export class ItomSyncConsumer implements EventConsumer {
   readonly name = 'itom-sync';
   private readonly logger = new LoggerService(ItomSyncConsumer.name);
+  /** Base URL -> time until which it is assumed offline, so a backlog does not stall the relay on timeouts. */
+  private readonly offlineUntil = new Map<string, number>();
 
   constructor(@Inject('DATABASE') private readonly db: Database) {}
 
@@ -79,9 +95,11 @@ export class ItomSyncConsumer implements EventConsumer {
     const ciNames = Array.isArray(details.ci_names) ? details.ci_names.filter(Boolean) : [];
     const targetCi = ciNames[0] || this.inferCiFromTitle(details.title) || 'ci-db';
 
+    const finished = FINISHED.has(details.status);
+
     if (details.type === 'change' && event.type === 'ticket.status_changed') {
       const windowId = `chg-${details.id}`;
-      if (toStatus === 'in_progress') {
+      if (toStatus === 'in_progress' && !finished) {
         if (pipelineUrl) {
           const endsAt = new Date(Date.now() + 2 * 3_600_000).toISOString();
           await this.safeFetch(`${pipelineUrl}/v1/maintenance`, {
@@ -103,7 +121,8 @@ export class ItomSyncConsumer implements EventConsumer {
             body: JSON.stringify({ ci_id: targetCi, frozen: true }),
           });
         }
-      } else if (toStatus === 'resolved' || toStatus === 'closed' || toStatus === 'cancelled') {
+      } else if (FINISHED.has(toStatus) && finished) {
+        // Skipped when the change was reopened meanwhile: its window must stay.
         if (pipelineUrl) {
           await this.safeFetch(`${pipelineUrl}/v1/maintenance/${encodeURIComponent(windowId)}`, {
             method: 'DELETE',
@@ -125,6 +144,7 @@ export class ItomSyncConsumer implements EventConsumer {
       details.type === 'request' &&
       event.type === 'ticket.status_changed' &&
       toStatus === 'in_progress' &&
+      !finished &&
       orchestratorUrl &&
       (details.category === 'automation' || details.category === 'itom')
     ) {
@@ -149,22 +169,36 @@ export class ItomSyncConsumer implements EventConsumer {
   }
 
   private async safeFetch(url: string, init: RequestInit): Promise<void> {
+    const system = new URL(url).origin;
+    if ((this.offlineUntil.get(system) ?? 0) > Date.now()) {
+      throw new DependencyUnavailableError(`ITOM (${system})`, 'still offline at the last check');
+    }
+    const offline = (reason: string) => {
+      this.offlineUntil.set(system, Date.now() + OFFLINE_COOLDOWN_MS);
+      this.logger.warn('ITOM is offline; events will wait for it', { url, reason });
+      return new DependencyUnavailableError(`ITOM (${system})`, reason);
+    };
+
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 4000);
+    let res: Response;
     try {
-      const res = await fetch(url, { ...init, signal: controller.signal });
-      if (!res.ok) {
-        this.logger.warn('ITOM sync HTTP non-OK response', { url, status: res.status });
-        // Retry transient server/rate-limit errors via the outbox relay
-        if (res.status >= 500 || res.status === 429) {
-          throw new Error(`ITOM sync transient HTTP ${res.status} for ${url}`);
-        }
-      }
+      res = await fetch(url, { ...init, signal: controller.signal });
     } catch (err) {
-      this.logger.warn('ITOM sync HTTP error', { url, error: (err as Error).message });
-      throw err;
+      // No answer at all: refused, unknown host, or timed out.
+      const cause = (err as { cause?: { code?: string } }).cause?.code;
+      throw offline(controller.signal.aborted ? 'timed out' : cause ?? (err as Error).message);
     } finally {
       clearTimeout(timer);
+    }
+    if (OFFLINE_STATUS.has(res.status)) throw offline(`HTTP ${res.status}`);
+    this.offlineUntil.delete(system);
+    if (!res.ok) {
+      this.logger.warn('ITOM sync HTTP non-OK response', { url, status: res.status });
+      // ITOM is up but failing: normal retries, parked if it keeps failing.
+      if (res.status >= 500 || res.status === 429) {
+        throw new Error(`ITOM sync transient HTTP ${res.status} for ${url}`);
+      }
     }
   }
 }

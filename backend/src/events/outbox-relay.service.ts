@@ -7,6 +7,8 @@
  * becomes due again when its lease expires. Each consumer's success is
  * recorded in outbox_delivery; the event is published once all its consumers
  * have succeeded. Failures back off exponentially and park after MAX_ATTEMPTS.
+ * When a consumer reports that the system it needs is offline, the event waits
+ * (re-checked about every minute) without using up attempts.
  *
  * Runs as itsm_worker, whose only cross-tenant rights are on the outbox.
  */
@@ -15,7 +17,7 @@ import { ConfigService } from '@nestjs/config';
 import { Pool, PoolClient } from 'pg';
 import { LoggerService } from '../common/logging/logger.service';
 import { MetricsService } from '../common/metrics/metrics.service';
-import { EVENT_CONSUMERS, EventConsumer, MAX_ATTEMPTS, OutboxEvent, backoffMs } from './types';
+import { EVENT_CONSUMERS, EventConsumer, MAX_ATTEMPTS, OutboxEvent, WAITING_PREFIX, backoffMs, shouldWait, waitMs } from './types';
 
 const LEASE = '2 minutes';
 
@@ -115,6 +117,7 @@ export class OutboxRelayService implements OnApplicationBootstrap, OnModuleDestr
   private async process(event: ClaimedEvent) {
     const pending = this.consumers.filter((c) => c.handles(event.type) && !event.delivered.includes(c.name));
     const errors: string[] = [];
+    const causes: unknown[] = [];
     for (const consumer of pending) {
       try {
         await consumer.handle(event);
@@ -124,6 +127,7 @@ export class OutboxRelayService implements OnApplicationBootstrap, OnModuleDestr
       } catch (e) {
         const message = (e as Error).message ?? String(e);
         errors.push(`${consumer.name}: ${message}`);
+        causes.push(e);
         this.metrics.outboxFailures.inc({ consumer: consumer.name, event_type: event.type });
       }
     }
@@ -134,6 +138,19 @@ export class OutboxRelayService implements OnApplicationBootstrap, OnModuleDestr
       );
       this.metrics.outboxPublished.inc({ event_type: event.type });
       this.metrics.outboxLag.observe((Date.now() - event.createdAt.getTime()) / 1000);
+      return;
+    }
+
+    if (shouldWait(causes, event.createdAt)) {
+      await this.asWorker((c) =>
+        c.query(
+          `UPDATE outbox_event
+              SET last_error = $2, next_attempt_at = now() + ($3::int * interval '1 millisecond')
+            WHERE id = $1`,
+          [event.id, (WAITING_PREFIX + errors.join('; ')).slice(0, 2000), waitMs()],
+        ),
+      );
+      this.logger.log('Outbox event waiting for an offline system', { eventId: event.id, type: event.type, errors });
       return;
     }
 
@@ -163,12 +180,14 @@ export class OutboxRelayService implements OnApplicationBootstrap, OnModuleDestr
     const { rows } = await this.asWorker((c) =>
       c.query(
         `SELECT count(*) FILTER (WHERE dead_at IS NULL)::int AS pending,
+                count(*) FILTER (WHERE dead_at IS NULL AND last_error LIKE '${WAITING_PREFIX}%')::int AS waiting,
                 count(*) FILTER (WHERE dead_at IS NOT NULL)::int AS dead,
-                COALESCE(EXTRACT(EPOCH FROM now() - min(created_at) FILTER (WHERE dead_at IS NULL)), 0)::float AS oldest
+                COALESCE(EXTRACT(EPOCH FROM now() - min(created_at) FILTER (WHERE dead_at IS NULL AND COALESCE(last_error, '') NOT LIKE '${WAITING_PREFIX}%')), 0)::float AS oldest
            FROM outbox_event WHERE published_at IS NULL`,
       ),
     );
     this.metrics.outboxBacklog.set({ state: 'pending' }, rows[0].pending);
+    this.metrics.outboxBacklog.set({ state: 'waiting' }, rows[0].waiting);
     this.metrics.outboxBacklog.set({ state: 'dead' }, rows[0].dead);
     this.metrics.outboxOldestPending.set(rows[0].oldest);
   }

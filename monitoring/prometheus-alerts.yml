@@ -34,7 +34,7 @@ groups:
       description: "Inspect PostgreSQL RLS query latency, Redis/BullMQ pressure, or upstream AI providers."
 
   - alert: ITSMOutboxDeliveryLagHigh
-    expr: itsm_outbox_pending_events > 100
+    expr: (itsm_outbox_backlog{state="pending"} - ignoring(state) itsm_outbox_backlog{state="waiting"}) > 100
     for: 5m
     labels:
       severity: major
@@ -42,6 +42,15 @@ groups:
     annotations:
       summary: "ITSM outbox pending backlog exceeds 100 events"
       description: "Check OutboxRelay workers and downstream ITOM/notification availability."
+
+  - alert: ITSMOutboxWaitingForITOM
+    expr: itsm_outbox_backlog{state="waiting"} > 0
+    for: 15m
+    labels:
+      severity: warning
+    annotations:
+      summary: "Events are waiting for ITOM, which is offline"
+      description: "They are delivered automatically when ITOM returns. After 7 days they are parked for manual retry."
 
   - alert: ITSMSLASweepOverdue
     expr: itsm_sla_overdue_instances > 0

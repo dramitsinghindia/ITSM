@@ -187,7 +187,7 @@ export class MetricsService implements OnModuleInit {
     });
     this.outboxBacklog = new Gauge({
       name: 'itsm_outbox_backlog',
-      help: 'Unpublished outbox events (pending or dead)',
+      help: 'Unpublished outbox events: pending, dead, and waiting (the part of pending held for an offline system)',
       labelNames: ['state'],
       registers: [this.registry],
     });

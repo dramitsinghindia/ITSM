@@ -143,6 +143,8 @@ The outbox consumer (`backend/src/events/itom-sync.consumer.ts`) synchronizes IT
 - **Service Request → Automated Runbook**:
   - When a `request` in category `automation` or `itom` transitions to `in_progress`, ITOM receives `POST /v1/runs`.
 
+**When ITOM is offline** (no answer, or HTTP 502/503/504), events wait and are re-checked about once a minute; they do not use up retry attempts and other notifications are unaffected. On recovery each event is checked against the ticket's current status, so a change that finished during the outage does not open a late maintenance window. After 7 days an event falls back to normal retries and is then parked. If ITOM answers with another error (HTTP 500 or 429), normal retries apply: 10 attempts, then parked. `GET /api/admin/outbox/stats` reports `waiting`, and the `ITSMOutboxWaitingForITOM` alert fires after 15 minutes. If you do not use ITOM, set both URLs below to empty.
+
 Configure with:
 
 | Variable | Description |

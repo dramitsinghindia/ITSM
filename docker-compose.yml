@@ -70,8 +70,8 @@ services:
       LOG_LEVEL: info
       JWT_SECRET: ${JWT_SECRET:-dev-secret-change-in-production}
       ALLOW_DEV_SECRET: ${ALLOW_DEV_SECRET:-true}
-      ITOM_PIPELINE_URL: ${ITOM_PIPELINE_URL:-http://host.docker.internal:8080}
-      ITOM_ORCHESTRATOR_URL: ${ITOM_ORCHESTRATOR_URL:-http://host.docker.internal:8081}
+      ITOM_PIPELINE_URL: ${ITOM_PIPELINE_URL-http://host.docker.internal:8080}
+      ITOM_ORCHESTRATOR_URL: ${ITOM_ORCHESTRATOR_URL-http://host.docker.internal:8081}
       ITOM_API_KEY: ${ITOM_API_KEY:-}
       ITOM_TENANT_ID: ${ITOM_TENANT_ID:-default}
       ENABLE_SWAGGER: "true"
