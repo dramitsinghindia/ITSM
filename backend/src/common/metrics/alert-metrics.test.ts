@@ -22,7 +22,7 @@ test('alerts and the ITSM dashboard only use metrics the API exports', { skip: !
   const alerts = readFileSync(join(monitoring, 'prometheus-alerts.yml'), 'utf8');
   const exprs = [...alerts.matchAll(/^ {4}expr:([\s\S]*?)^ {4}(?:for|labels):/gm)].map((m) => m[1]);
   assert.equal(exprs.length, [...alerts.matchAll(/- alert:/g)].length, 'could not read every alert expression');
-  for (const e of exprs) assert.match(e, /\bitsm_/, `alert without an itsm_ metric: ${e.trim()}`);
+  for (const e of exprs) assert.match(e, /\bitsm_|\bup\{job="itsm-/, `alert without an ITSM metric: ${e.trim()}`);
 
   const dashboards = readdirSync(join(monitoring, 'grafana/dashboards'))
     .filter((f) => f.endsWith('.json'))

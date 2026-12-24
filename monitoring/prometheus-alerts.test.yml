@@ -97,3 +97,17 @@ tests:
       - expr: ALERTS{alertstate=~"pending|firing"}
         eval_time: 62m
         exp_samples: []
+
+  - name: backend unreachable for more than two minutes
+    interval: 1m
+    input_series:
+      - series: 'up{job="itsm-backend"}'
+        values: '1x10 0x10'
+    promql_expr_test:
+      - expr: ALERTS{alertstate="firing"}
+        eval_time: 12m
+        exp_samples: []
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 14m
+        exp_samples:
+          - { labels: '{alertname="ITSMBackendDown"}', value: 1 }

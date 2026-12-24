@@ -1,6 +1,17 @@
 groups:
 - name: itsm.slo_burn_rate
   rules:
+  # The other alerts use numbers the backend reports, so they go silent if it is gone.
+  - alert: ITSMBackendDown
+    expr: up{job="itsm-backend"} == 0
+    for: 2m
+    labels:
+      severity: critical
+      slo: availability
+    annotations:
+      summary: "ITSM backend is down"
+      description: "Prometheus cannot reach the API. Check: docker compose ps, docker compose logs backend."
+
   - alert: ITSMAPIErrorBurnRateCritical
     # Share of real requests that failed: scrapes and health probes are left out, and at
     # least 5 errors are needed so one stray failure on a quiet system does not page anyone.

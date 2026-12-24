@@ -29,6 +29,7 @@ docker compose ps
 | Metrics | `http://localhost:4000/api/metrics` | Prometheus scrape endpoint |
 | Grafana | `http://localhost:3001` | Default `admin` / `admin` |
 | Prometheus | `http://localhost:9090` | Scrapes ITSM and ITOM targets |
+| Alertmanager | `http://localhost:9094` | Active alerts, silences; sends alert emails |
 
 Stop the stack:
 
@@ -153,6 +154,19 @@ Configure with:
 | `ITOM_ORCHESTRATOR_URL` | Base URL for the ITOM TS orchestrator (e.g., `http://itom-orchestrator:8081`) |
 | `ITOM_TENANT_ID` | Target ITOM tenant header (`X-Tenant-ID`, default `default`) |
 | `ITOM_API_KEY` | Optional API key sent as `X-API-Key` |
+
+### Alert emails
+
+Prometheus evaluates `monitoring/prometheus-alerts.yml`; Alertmanager emails the results. Set the `ALERT_*` values in `.env` (see `.env.example`), then:
+
+```bash
+docker compose up -d alertmanager
+docker compose logs alertmanager          # shows "Alert emails: on"
+# send a test alert; the email arrives after about 30 seconds
+docker compose exec alertmanager amtool alert add TestAlert severity=warning --annotation='summary="Test alert"' --alertmanager.url=http://localhost:9093
+```
+
+You get one email when an alert starts and one when it clears. Unresolved critical alerts repeat every hour, others every 6 hours. While the backend is down, only that alert is sent.
 
 ## 6. Running Tests & Builds
 

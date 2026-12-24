@@ -126,8 +126,29 @@ services:
       - '--web.console.templates=/etc/prometheus/consoles'
       - '--storage.tsdb.retention.time=15d'
       - '--web.enable-lifecycle'
+      - '--web.external-url=http://localhost:9090'
     depends_on:
       - backend
+
+  # Sends alert emails. Configure ALERT_* in .env (see .env.example); without them it only shows alerts.
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    entrypoint: ["/bin/sh", "/alertmanager-entrypoint.sh"]
+    environment:
+      ALERT_EMAIL_TO: ${ALERT_EMAIL_TO:-}
+      ALERT_EMAIL_FROM: ${ALERT_EMAIL_FROM:-}
+      ALERT_SMTP_HOST: ${ALERT_SMTP_HOST:-}
+      ALERT_SMTP_PORT: ${ALERT_SMTP_PORT:-587}
+      ALERT_SMTP_USER: ${ALERT_SMTP_USER:-}
+      ALERT_SMTP_PASS: ${ALERT_SMTP_PASS:-}
+      ALERT_SMTP_REQUIRE_TLS: ${ALERT_SMTP_REQUIRE_TLS:-true}
+    ports:
+      # No login on this UI, so this computer only. 9094 because Windows often holds 9093.
+      - "127.0.0.1:9094:9093"
+    volumes:
+      - ./monitoring/alertmanager-entrypoint.sh:/alertmanager-entrypoint.sh:ro
+      - alertmanager-data:/alertmanager
+    restart: unless-stopped
 
   grafana:
     image: grafana/grafana:11.0.0
@@ -176,5 +197,6 @@ volumes:
   pgdata:
   worm-data:
   prometheus-data:
+  alertmanager-data:
   grafana-data:
   tempo-data:
