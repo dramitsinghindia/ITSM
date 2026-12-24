@@ -31,32 +31,31 @@ export class SlaHealthIndicator extends HealthIndicator {
     }
   }
 
+  /** Running clocks across all tenants. "Overdue" means due over 5 minutes ago with no breach recorded. */
+  async stats(): Promise<{ overdue: number; dueSoon: number; total: number }> {
+    // Overdue clocks are counted across tenants as itsm_worker, whose only cross-tenant
+    // policy is SELECT on running SLA instances. As itsm_app without a tenant, RLS
+    // would hide every row and the check would always pass.
+    const result = await this.asWorker(`
+      SELECT 
+        COUNT(*) FILTER (WHERE state = 'running' AND NOT breached AND due_at < NOW() - INTERVAL '5 minutes') as overdue,
+        COUNT(*) FILTER (WHERE state = 'running' AND due_at < NOW() + INTERVAL '1 hour') as due_soon,
+        COUNT(*) as total
+      FROM sla_instance
+      WHERE state = 'running'
+    `);
+
+    const row = result.rows[0];
+    return { overdue: parseInt(row.overdue, 10), dueSoon: parseInt(row.due_soon, 10), total: parseInt(row.total, 10) };
+  }
+
   async isHealthy(key: string): Promise<HealthIndicatorResult> {
     try {
-      // Overdue clocks are counted across tenants as itsm_worker, whose only cross-tenant
-      // policy is SELECT on running SLA instances. As itsm_app without a tenant, RLS
-      // would hide every row and the check would always pass.
-      const result = await this.asWorker(`
-        SELECT 
-          COUNT(*) FILTER (WHERE state = 'running' AND NOT breached AND due_at < NOW() - INTERVAL '5 minutes') as overdue,
-          COUNT(*) FILTER (WHERE state = 'running' AND due_at < NOW() + INTERVAL '1 hour') as due_soon,
-          COUNT(*) as total
-        FROM sla_instance
-        WHERE state = 'running'
-      `);
-
-      const stats = result.rows[0];
-      const overdue = parseInt(stats.overdue, 10);
-      const dueSoon = parseInt(stats.due_soon, 10);
+      const details = await this.stats();
+      const { overdue } = details;
 
       // Health is degraded if there are overdue SLAs (stuck timers)
       const isHealthy = overdue === 0;
-
-      const details = {
-        overdue,
-        dueSoon,
-        total: parseInt(stats.total, 10),
-      };
 
       const resultStatus = this.getStatus(key, isHealthy, details);
 

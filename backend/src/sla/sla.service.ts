@@ -448,10 +448,14 @@ export class SlaService {
         [limit],
       ),
     );
+    // A new job id every minute. BullMQ ignores an id it still remembers, and failed jobs are
+    // kept for 7 days: with a fixed id, one failed sweep would block every later one.
+    // Repeats are harmless, handleTimer records a breach once.
+    const minute = Math.floor(this.now() / 60_000);
     for (const row of overdue) {
       const sla = fromRow(row);
       await this.queue.schedule(
-        `sweep.${sla.id}.${sla.generation}`,
+        `sweep.${sla.id}.${sla.generation}.${minute}`,
         { tenantId: sla.tenantId, slaId: sla.id, generation: sla.generation, kind: 'breach', threshold: 100 },
         this.now(),
       );

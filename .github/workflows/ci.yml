@@ -29,6 +29,13 @@ jobs:
       - run: npm test
       - run: npm run build
 
+  alerts:
+    name: Monitoring - alert rules fire
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker run --rm --entrypoint promtool -v "$PWD/monitoring:/m:ro" prom/prometheus:v2.50.0 test rules /m/prometheus-alerts.test.yml
+
   frontend:
     name: Frontend - typecheck, build
     runs-on: ubuntu-latest

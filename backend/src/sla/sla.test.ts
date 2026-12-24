@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ALWAYS_ON, BusinessCalendar, addBusinessMs, businessMsBetween, isBusinessTime, validateCalendar } from './business-calendar';
-import { SlaInstance, SlaPolicyCandidate, completeClock, elapsedAt, pauseClock, policyMatches, resumeClock, retargetClock, selectPolicies, startClock, timersFor } from './sla.service';
+import { SlaInstance, SlaPolicyCandidate, completeClock, elapsedAt, pauseClock, policyMatches, resumeClock, retargetClock, selectPolicies, SlaService, startClock, timersFor } from './sla.service';
 
 const H = 3_600_000;
 const nineToFive = [{ start: '09:00', end: '17:00' }];
@@ -157,4 +157,26 @@ test('first matching policy per metric wins by sort order', () => {
   );
   assert.deepEqual(chosen.map((p) => p.id).sort(), ['net-res', 'p2-resp']);
   assert.deepEqual(selectPolicies([policy('p1', 'response', { priority: [1] }, 1)], target), []);
+});
+
+test('every sweep re-enqueues an overdue clock under a new job id, so a failed job cannot block it', async () => {
+  const row = {
+    id: 's1', tenant_id: 't1', ticket_id: 'k1', metric: 'response', calendar_id: 'c', state: 'running', target_ms: '1', elapsed_ms: '0',
+    segment_started_at: new Date(0), due_at: new Date(1), paused_at: null, breached: false, warned_thresholds: [], generation: 2, warn_thresholds: [],
+  };
+  const ids: string[] = [];
+  let now = 600_000;
+  const service = new SlaService(
+    { asSystem: (fn: any) => fn({ query: async () => [row] }) } as any,
+    { schedule: async (id: string) => void ids.push(id) },
+    {} as any,
+    () => now,
+  );
+  await service.sweep();
+  await service.sweep(); // same minute: same id, so no duplicate job
+  now += 60_000;
+  await service.sweep();
+  assert.equal(ids[0], ids[1]);
+  assert.notEqual(ids[1], ids[2]);
+  assert.ok(ids.every((id) => !id.includes(':')), 'BullMQ job ids may not contain ":"');
 });

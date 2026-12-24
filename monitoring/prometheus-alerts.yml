@@ -2,18 +2,22 @@ groups:
 - name: itsm.slo_burn_rate
   rules:
   - alert: ITSMAPIErrorBurnRateCritical
+    # Share of real requests that failed: scrapes and health probes are left out, and at
+    # least 5 errors are needed so one stray failure on a quiet system does not page anyone.
     expr: |
       (
-        sum(rate(http_requests_total{status_code=~"5.."}[5m]))
+        sum(rate(itsm_http_requests_total{status_code=~"5..",route!~"/api/(metrics|health.*)"}[5m]))
         /
-        clamp_min(sum(rate(http_requests_total[5m])), 1)
+        sum(rate(itsm_http_requests_total{route!~"/api/(metrics|health.*)"}[5m]))
       ) > 0.02
       and
       (
-        sum(rate(http_requests_total{status_code=~"5.."}[1h]))
+        sum(rate(itsm_http_requests_total{status_code=~"5..",route!~"/api/(metrics|health.*)"}[1h]))
         /
-        clamp_min(sum(rate(http_requests_total[1h])), 1)
+        sum(rate(itsm_http_requests_total{route!~"/api/(metrics|health.*)"}[1h]))
       ) > 0.01
+      and
+      sum(increase(itsm_http_requests_total{status_code=~"5..",route!~"/api/(metrics|health.*)"}[5m])) >= 5
     for: 2m
     labels:
       severity: critical
@@ -24,7 +28,7 @@ groups:
 
   - alert: ITSMAPILatencySLOBreach
     expr: |
-      histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket[5m])) by (le)) > 0.75
+      histogram_quantile(0.95, sum(rate(itsm_http_request_duration_seconds_bucket{route!~"/api/(metrics|health.*)"}[5m])) by (le)) > 0.75
     for: 5m
     labels:
       severity: warning
@@ -53,7 +57,7 @@ groups:
       description: "They are delivered automatically when ITOM returns. After 7 days they are parked for manual retry."
 
   - alert: ITSMSLASweepOverdue
-    expr: itsm_sla_overdue_instances > 0
+    expr: max(itsm_sla_overdue_instances) > 0
     for: 2m
     labels:
       severity: warning

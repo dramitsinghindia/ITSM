@@ -1,0 +1,99 @@
+# Run: promtool test rules monitoring/prometheus-alerts.test.yml
+rule_files: [prometheus-alerts.yml]
+evaluation_interval: 1m
+
+tests:
+  - name: everything broken - every alert fires
+    interval: 1m
+    input_series:
+      - series: 'itsm_http_requests_total{route="/api/tickets",status_code="200"}'
+        values: '0+540x90'
+      - series: 'itsm_http_requests_total{route="/api/tickets",status_code="500"}'
+        values: '0+60x90'
+      - series: 'itsm_http_request_duration_seconds_bucket{le="0.5"}'
+        values: '0+100x90'
+      - series: 'itsm_http_request_duration_seconds_bucket{le="1"}'
+        values: '0+200x90'
+      - series: 'itsm_http_request_duration_seconds_bucket{le="+Inf"}'
+        values: '0+200x90'
+      - series: 'itsm_outbox_backlog{state="pending"}'
+        values: '150x90'
+      - series: 'itsm_outbox_backlog{state="waiting"}'
+        values: '3x90'
+      - series: 'itsm_sla_overdue_instances{instance="a"}'
+        values: '0x90'
+      - series: 'itsm_sla_overdue_instances{instance="b"}'
+        values: '2x90'
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 80m
+        exp_samples:
+          - { labels: '{alertname="ITSMAPIErrorBurnRateCritical"}', value: 1 }
+          - { labels: '{alertname="ITSMAPILatencySLOBreach"}', value: 1 }
+          - { labels: '{alertname="ITSMOutboxDeliveryLagHigh"}', value: 1 }
+          - { labels: '{alertname="ITSMOutboxWaitingForITOM"}', value: 1 }
+          - { labels: '{alertname="ITSMSLASweepOverdue"}', value: 1 }
+
+  - name: healthy, with client errors and a short ITOM restart - nothing fires
+    interval: 1m
+    input_series:
+      - series: 'itsm_http_requests_total{route="/api/tickets",status_code="200"}'
+        values: '0+600x90'
+      - series: 'itsm_http_requests_total{route="/api/tickets",status_code="400"}'
+        values: '0+200x90'
+      - series: 'itsm_http_request_duration_seconds_bucket{le="0.5"}'
+        values: '0+600x90'
+      - series: 'itsm_http_request_duration_seconds_bucket{le="+Inf"}'
+        values: '0+600x90'
+      - series: 'itsm_outbox_backlog{state="pending"}'
+        values: '5x90'
+      - series: 'itsm_outbox_backlog{state="waiting"}'
+        values: '0x70 5x9 0x10'
+      - series: 'itsm_sla_overdue_instances'
+        values: '0x90'
+    promql_expr_test:
+      - expr: ALERTS{alertstate="firing"}
+        eval_time: 80m
+        exp_samples: []
+
+  - name: a large backlog that is only waiting for ITOM is not a delivery problem
+    interval: 1m
+    input_series:
+      - series: 'itsm_outbox_backlog{state="pending"}'
+        values: '500x30'
+      - series: 'itsm_outbox_backlog{state="waiting"}'
+        values: '500x30'
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 25m
+        exp_samples:
+          - { labels: '{alertname="ITSMOutboxWaitingForITOM"}', value: 1 }
+
+  - name: total outage on a quiet system (2 requests a minute) - still fires
+    interval: 1m
+    input_series:
+      - series: 'itsm_http_requests_total{route="/api/tickets",status_code="200"}'
+        values: '0+2x60 120x20'
+      - series: 'itsm_http_requests_total{route="/api/tickets",status_code="500"}'
+        values: '0x60 0+2x20'
+      - series: 'itsm_http_requests_total{route="/api/metrics",status_code="200"}'
+        values: '0+600x80'
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 72m
+        exp_samples:
+          - { labels: '{alertname="ITSMAPIErrorBurnRateCritical"}', value: 1 }
+
+  - name: one stray error, or a failing health probe, on a quiet system - nothing fires
+    interval: 1m
+    input_series:
+      - series: 'itsm_http_requests_total{route="/api/tickets",status_code="200"}'
+        values: '0+1x80'
+      - series: 'itsm_http_requests_total{route="/api/tickets",status_code="500"}'
+        values: '0x60 1x20'
+      - series: 'itsm_http_requests_total{route="/api/health/ready",status_code="503"}'
+        values: '0+6x80'
+    promql_expr_test:
+      - expr: ALERTS{alertstate=~"pending|firing"}
+        eval_time: 62m
+        exp_samples: []

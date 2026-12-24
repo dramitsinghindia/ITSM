@@ -6,7 +6,7 @@ import { ResponseInterceptor } from './common/interceptors/response.interceptor'
 import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
 import { CorrelationIdMiddleware } from './common/logging/correlation-id.middleware';
 import { LoggerService } from './common/logging/logger.service';
-import { HttpMetricsInterceptor } from './common/metrics/http-metrics.interceptor';
+import { httpMetrics } from './common/metrics/http-metrics.middleware';
 import { MetricsService } from './common/metrics/metrics.service';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import helmet from 'helmet';
@@ -35,6 +35,9 @@ async function bootstrap() {
   const logger = await app.resolve(LoggerService);
   app.useLogger(logger);
   app.enableShutdownHooks();
+
+  // First in the chain, so every response is counted, whatever produced it.
+  app.use(httpMetrics(app.get(MetricsService)));
 
   // Security
   const swaggerEnabled = process.env.ENABLE_SWAGGER !== 'false';
@@ -88,7 +91,6 @@ async function bootstrap() {
   // Global interceptors
   app.useGlobalInterceptors(
     new LoggingInterceptor(logger),
-    new HttpMetricsInterceptor(app.get(MetricsService)),
     new ResponseInterceptor(),
   );
 

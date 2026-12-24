@@ -18,6 +18,7 @@ export class MetricsService implements OnModuleInit {
   public readonly ticketsTransitioned: Counter;
   public readonly slaBreached: Counter;
   public readonly slaWarnings: Counter;
+  public readonly slaOverdue: Gauge;
   public readonly triageSuggestions: Counter;
   public readonly triageApplied: Counter;
   public readonly deflectionEvents: Counter;
@@ -102,6 +103,12 @@ export class MetricsService implements OnModuleInit {
       name: 'itsm_sla_warnings_total',
       help: 'Total SLA warnings (75%, 90%)',
       labelNames: ['threshold', 'metric', 'tenant'],
+      registers: [this.registry],
+    });
+
+    this.slaOverdue = new Gauge({
+      name: 'itsm_sla_overdue_instances',
+      help: 'Running SLA clocks past their deadline by over 5 minutes with no breach recorded',
       registers: [this.registry],
     });
 
