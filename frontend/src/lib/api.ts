@@ -1,4 +1,7 @@
 import type {
+  EscalationPolicy,
+  EscalationSettings,
+  TicketEscalation,
   Activity,
   Ticket,
   TicketStatus,
@@ -352,4 +355,25 @@ export const catalogApi = {
 
 export const healthApi = {
   get: () => request<Record<string, unknown>>('/health'),
+};
+
+export const escalationApi = {
+  get: (ticketId: string) => request<TicketEscalation>(`/tickets/${ticketId}/escalation`),
+  escalate: (ticketId: string, body: { path: 'expert' | 'management'; reason: string; transfer: boolean }) =>
+    request<TicketEscalation>(`/tickets/${ticketId}/escalation`, { method: 'POST', body: JSON.stringify(body) }),
+  acknowledge: (ticketId: string, note?: string) =>
+    request<TicketEscalation>(`/tickets/${ticketId}/escalation/acknowledge`, { method: 'POST', body: JSON.stringify({ note }) }),
+
+  settings: () => request<EscalationSettings>('/admin/escalation'),
+  applyTemplate: (template: string) =>
+    request<EscalationSettings>('/admin/escalation/template', { method: 'POST', body: JSON.stringify({ template }) }),
+  savePolicy: ({ id, name, match, businessHours, requireNote, steps, fallback, version }: EscalationPolicy) =>
+    request<EscalationSettings>(`/admin/escalation/policies/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify({ name, match, businessHours, requireNote, steps, fallback, version }),
+    }),
+  setNextGroup: (groupId: string, id: string | null) =>
+    request<EscalationSettings>(`/admin/escalation/groups/${groupId}/next`, { method: 'PUT', body: JSON.stringify({ id }) }),
+  setManager: (userId: string, id: string | null) =>
+    request<EscalationSettings>(`/admin/escalation/users/${userId}/manager`, { method: 'PUT', body: JSON.stringify({ id }) }),
 };

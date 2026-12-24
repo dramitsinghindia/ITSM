@@ -19,6 +19,8 @@ export class MetricsService implements OnModuleInit {
   public readonly slaBreached: Counter;
   public readonly slaWarnings: Counter;
   public readonly slaOverdue: Gauge;
+  public readonly escalations: Counter;
+  public readonly escalationAck: Histogram;
   public readonly triageSuggestions: Counter;
   public readonly triageApplied: Counter;
   public readonly deflectionEvents: Counter;
@@ -109,6 +111,20 @@ export class MetricsService implements OnModuleInit {
     this.slaOverdue = new Gauge({
       name: 'itsm_sla_overdue_instances',
       help: 'Running SLA clocks past their deadline by over 5 minutes with no breach recorded',
+      registers: [this.registry],
+    });
+
+    this.escalations = new Counter({
+      name: 'itsm_escalations_total',
+      help: 'Escalation steps fired: step (automatic), manual, or reminder',
+      labelNames: ['kind'],
+      registers: [this.registry],
+    });
+
+    this.escalationAck = new Histogram({
+      name: 'itsm_escalation_acknowledge_seconds',
+      help: 'Time from an escalation alert to its acknowledgement',
+      buckets: [60, 300, 900, 1800, 3600, 14400, 86400],
       registers: [this.registry],
     });
 

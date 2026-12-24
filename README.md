@@ -147,7 +147,8 @@ runner fails the deploy (`app.assert_tenant_rls()`). `npm run test:int` (backend
 - Multi-type tickets: Incident, Request, Problem, Change
 - State machine with valid transitions
 - **Optimistic concurrency control** (version-based)
-- Assignment groups & escalation
+- Assignment groups
+- Escalation policies: SLA milestones and unanswered alerts, acknowledgement, fallbacks, full history (Admin > Escalation)
 - Major incident tracking
 - SSE live updates across all connected agents
 

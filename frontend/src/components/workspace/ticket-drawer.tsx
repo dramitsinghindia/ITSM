@@ -12,6 +12,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { ticketsApi } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { Activity, STATUS_LABEL, TRANSITIONS, Ticket, TicketStatus } from '@/lib/types';
+import { EscalationPanel } from './escalation-panel';
 import { SlaBadge } from './sla-badge';
 import { PriorityPill } from './ticket-board';
 
@@ -37,11 +38,16 @@ export function TicketDrawer({
   onClose,
   onTransition,
   onAcceptTriage,
+  onChanged,
+  staff,
 }: {
   ticket: Ticket | null;
   onClose: () => void;
   onTransition: (ticket: Ticket, to: TicketStatus) => void;
   onAcceptTriage: (ticket: Ticket) => void;
+  /** The ticket was changed here in a way the queue should reload for. */
+  onChanged: () => void;
+  staff: boolean;
 }) {
   const [activity, setActivity] = useState<Activity[]>([]);
   const [loading, setLoading] = useState(false);
@@ -162,6 +168,8 @@ export function TicketDrawer({
                     <Button size="sm" className="mt-2" onClick={() => onAcceptTriage(ticket)}>Apply suggestion</Button>
                   </div>
                 )}
+
+                {staff && <EscalationPanel ticket={ticket} onMoved={onChanged} />}
 
                 <dl className="grid grid-cols-2 gap-4">
                   <Field label="Requester">{ticket.requester.name}</Field>

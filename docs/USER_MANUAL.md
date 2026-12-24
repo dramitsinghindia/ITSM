@@ -155,6 +155,18 @@ Configure with:
 | `ITOM_TENANT_ID` | Target ITOM tenant header (`X-Tenant-ID`, default `default`) |
 | `ITOM_API_KEY` | Optional API key sent as `X-API-Key` |
 
+### Ticket escalation
+
+Set up under **Admin > Escalation**: pick a template (small team, mid-size IT, regulated organisation), then adjust it. Also set each group's *next group* and people's managers there.
+
+- **Steps** start when an SLA clock reaches a percentage, or when nobody acknowledges the previous alert in time. Each step alerts people by their relationship to the ticket (its group, the next group, the assignee's manager, a role), and can also move the ticket.
+- **I have this** on the ticket acknowledges an escalation and stops the countdown. Moving the ticket to In progress does the same. If a later SLA milestone is reached, alerts resume.
+- **Escalate** on the ticket asks for expert help or management attention, with a reason. If nobody acknowledges within 30 minutes, the policy's fallback is alerted.
+- A ticket with no group goes to the lowest-tier group. A step that reaches nobody goes to the fallback roles.
+- Countdowns pause while a ticket waits for the customer or a supplier. Resolving, closing or cancelling ends the escalation.
+- Running escalations keep the rules they started with. Restricted tickets are never moved automatically, and their text never appears in messages.
+- Every step is kept in the ticket's escalation history and the audit log. Metrics: `itsm_escalations_total`, `itsm_escalation_acknowledge_seconds`. Set `ESCALATION_ENABLED=false` to switch the engine off.
+
 ### Alert emails
 
 Prometheus evaluates `monitoring/prometheus-alerts.yml`; Alertmanager emails the results. Set the `ALERT_*` values in `.env` (see `.env.example`), then:

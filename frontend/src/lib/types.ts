@@ -325,3 +325,55 @@ export interface DrillExecution {
   rpoAchievedMs?: number;
   passed: boolean;
 }
+
+// ========== Escalation ==========
+
+export interface TicketEscalation {
+  current: {
+    status: 'active' | 'acknowledged';
+    level: number;
+    nextStepAt: string | null;
+    acknowledgedAt: string | null;
+    acknowledgedBy: string | null;
+    policyName: string;
+    requireNote: boolean;
+  } | null;
+  history: Array<{
+    id: string;
+    kind: 'step' | 'manual' | 'reminder' | 'acknowledged' | 'finished';
+    summary: string;
+    note: string | null;
+    at: string;
+    /** Null when the system did it. */
+    actor: string | null;
+    recipients: string[];
+  }>;
+  /** Name of the group this ticket's group escalates to. */
+  nextGroup: string | null;
+}
+
+export interface EscalationStep {
+  when: { sla: number } | { unacknowledged: number };
+  notify: string[];
+  transfer?: boolean;
+}
+
+export interface EscalationPolicy {
+  id: string;
+  name: string;
+  match: Record<string, unknown>;
+  businessHours: boolean;
+  requireNote: boolean;
+  steps: EscalationStep[];
+  fallback: string[];
+  version: number;
+}
+
+export interface EscalationSettings {
+  policies: EscalationPolicy[];
+  groups: Array<{ id: string; name: string; tier: number; nextGroupId: string | null; members: number }>;
+  staff: Array<{ id: string; name: string; roles: string[]; managerId: string | null }>;
+  warnings: string[];
+  slaPercents: number[];
+  templates: Array<{ id: string; title: string; description: string }>;
+}

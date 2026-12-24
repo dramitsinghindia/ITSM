@@ -10,6 +10,8 @@ export interface TicketContext {
   title: string;
   type: string;
   status: string;
+  /** HR and security cases: no ticket text may appear in messages. */
+  restricted?: boolean;
   priority: number;
   requesterId: string;
   assigneeId: string | null;
@@ -54,6 +56,7 @@ export function notificationsFor(event: OutboxEvent, t: TicketContext): Notifica
   const out: Notifications = { inApp: [], chat: null, email: [] };
   const p = event.payload ?? {};
   const actor = p.actorId ?? p.createdBy ?? null;
+  const excerpt = t.restricted ? 'Open the ticket to read it.' : String(p.excerpt ?? '');
 
   switch (event.type) {
     case 'ticket.created': {
@@ -93,15 +96,15 @@ export function notificationsFor(event: OutboxEvent, t: TicketContext): Notifica
       if (p.internal) {
         // Work notes go to the other people working the ticket, never the requester.
         const w = uniq(workers(t), [actor, t.requesterId]);
-        if (w.length) out.inApp.push({ userIds: w, title: `Work note on ${t.number}`, body: String(p.excerpt ?? '') });
+        if (w.length) out.inApp.push({ userIds: w, title: `Work note on ${t.number}`, body: excerpt });
       } else if (actor === t.requesterId) {
         const w = uniq(workers(t), [actor]);
-        if (w.length) out.inApp.push({ userIds: w, title: `Customer replied on ${t.number}`, body: String(p.excerpt ?? '') });
+        if (w.length) out.inApp.push({ userIds: w, title: `Customer replied on ${t.number}`, body: excerpt });
       } else {
         const to = uniq([t.requesterId], [actor]);
         if (to.length) {
-          out.inApp.push({ userIds: to, title: `New reply on ${t.number}`, body: String(p.excerpt ?? '') });
-          out.email.push({ userIds: to, subject: `[${t.number}] New reply: ${t.title}`, text: String(p.excerpt ?? '') });
+          out.inApp.push({ userIds: to, title: `New reply on ${t.number}`, body: excerpt });
+          out.email.push({ userIds: to, subject: `[${t.number}] New reply: ${t.title}`, text: excerpt });
         }
       }
       break;
@@ -126,6 +129,18 @@ export function notificationsFor(event: OutboxEvent, t: TicketContext): Notifica
       break;
     }
 
+    case 'ticket.escalated': {
+      // The escalation engine has already worked out who; see src/escalation.
+      const to = uniq(p.recipients ?? []);
+      const why = [p.reason, t.restricted ? null : p.note].filter(Boolean).join('. Reason: ');
+      if (to.length) {
+        out.inApp.push({ userIds: to, title: `Escalation: ${t.number}`, body: `${why}. ${t.title}` });
+        out.email.push({ userIds: to, subject: `[${t.number}] Escalation level ${p.level}: ${t.title}`, text: `${why}.\n\n${label(t)}\n\nOpen the ticket and choose "I have this" to stop further alerts.` });
+      }
+      if (t.priority <= 2) out.chat = `:arrow_double_up: Escalation level ${p.level}: ${label(t)}. ${why}`;
+      break;
+    }
+
     case 'major_incident.declared': {
       out.chat = `:fire: Major incident declared: ${label(t)} (${p.children ?? '?'} related incidents)`;
       const w = uniq(workers(t));
@@ -143,5 +158,6 @@ export const NOTIFYING_EVENTS = new Set([
   'ticket.commented',
   'sla.warning',
   'sla.breached',
+  'ticket.escalated',
   'major_incident.declared',
 ]);

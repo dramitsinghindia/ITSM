@@ -5,6 +5,7 @@ import { usePathname } from 'next/navigation';
 import {
   Activity,
   ArrowLeft,
+  ArrowUpCircle,
   Building2,
   LayoutDashboard,
   LogOut,
@@ -20,6 +21,7 @@ const NAV = [
   { href: '/admin', label: 'Overview', icon: LayoutDashboard, adminOnly: true },
   { href: '/admin/tenants', label: 'Tenant', icon: Building2, adminOnly: true },
   { href: '/admin/users', label: 'Users & Roles', icon: Users, adminOnly: true },
+  { href: '/admin/escalation', label: 'Escalation', icon: ArrowUpCircle, adminOnly: true },
   { href: '/admin/audit', label: 'Audit & Compliance', icon: ShieldAlert, adminOnly: false },
   { href: '/admin/operations', label: 'Operations', icon: Activity, adminOnly: true },
   { href: '/admin/settings', label: 'Settings & Catalog', icon: Settings, adminOnly: true },

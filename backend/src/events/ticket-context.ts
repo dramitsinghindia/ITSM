@@ -10,7 +10,7 @@ export class TicketContextLoader {
   async load(tenantId: string, ticketId: string): Promise<TicketContext | null> {
     return this.db.withTenant(tenantId, async (tx) => {
       const { rows } = await tx.query(
-        `SELECT t.id, t.number, t.title, t.type::text AS type, t.status, t.priority,
+        `SELECT t.id, t.number, t.title, t.type::text AS type, t.status, t.priority, t.sensitivity,
                 t.requester_id, t.assignee_id, ag.name AS group_name,
                 COALESCE(array_agg(gm.user_id) FILTER (WHERE gm.user_id IS NOT NULL), '{}') AS members
            FROM ticket t
@@ -25,7 +25,9 @@ export class TicketContextLoader {
       return {
         id: r.id,
         number: r.number,
-        title: r.title,
+        // Restricted (HR, security) tickets: messages leave the app, so they carry no content.
+        title: r.sensitivity === 'restricted' ? 'Restricted ticket' : r.title,
+        restricted: r.sensitivity === 'restricted',
         type: r.type,
         status: r.status,
         priority: r.priority,

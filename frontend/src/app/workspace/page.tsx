@@ -344,7 +344,7 @@ function AgentWorkspace() {
         </main>
 
         <NewTicketSheet open={creating} onOpenChange={setCreating} onCreated={(t) => void onCreated(t)} />
-        <TicketDrawer ticket={selected} onClose={() => setSelectedId(null)} onTransition={transition} onAcceptTriage={acceptTriage} />
+        <TicketDrawer ticket={selected} onClose={() => setSelectedId(null)} onTransition={transition} onAcceptTriage={acceptTriage} onChanged={() => void load()} staff={!!user?.roles.some((r) => r !== 'end_user')} />
       </div>
     </TooltipProvider>
   );

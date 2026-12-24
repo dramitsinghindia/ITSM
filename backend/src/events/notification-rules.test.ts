@@ -93,3 +93,22 @@ test('retry backoff doubles from 10s, caps at one hour, with bounded jitter', ()
   assert.equal(backoffMs(20, mid), 3_600_000);
   assert.ok(backoffMs(1, () => 0) >= 8_000 && backoffMs(1, () => 0.999) <= 12_000);
 });
+
+test('an escalation reaches exactly the people the engine chose, and says how to stop it', () => {
+  const n = notificationsFor(event('ticket.escalated', { level: 2, recipients: [BOB], reason: 'Nobody reacted', note: 'VIP waiting' }), ticket({ priority: 1 }));
+  assert.deepEqual(n.inApp.map((m) => m.userIds), [[BOB]]);
+  assert.match(n.inApp[0].body, /Nobody reacted\. Reason: VIP waiting/);
+  assert.match(n.email[0].text, /I have this/);
+  assert.match(n.chat ?? '', /Escalation level 2/);
+  assert.equal(notificationsFor(event('ticket.escalated', { level: 1, recipients: [] }), ticket()).inApp.length, 0);
+});
+
+test('messages about restricted tickets carry no comment or reason text', () => {
+  const secret = ticket({ restricted: true, title: 'Restricted ticket', priority: 1 });
+  const all = [
+    notificationsFor(event('ticket.commented', { actorId: ALICE, excerpt: 'medical details' }), secret),
+    notificationsFor(event('ticket.commented', { actorId: ALICE, internal: true, excerpt: 'medical details' }), secret),
+    notificationsFor(event('ticket.escalated', { level: 1, recipients: [BOB], reason: 'Escalated', note: 'medical details' }), secret),
+  ];
+  assert.doesNotMatch(JSON.stringify(all), /medical/);
+});
